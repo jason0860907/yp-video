@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
 
 from yp_video.action import rules
-from yp_video.contracts.action import ActionLabel
+from yp_video.contracts.action import ACTOR_LABELS, END_LABELS, ActionLabel
 
 from .models import Bundle, Event, Rally, Side, Window
 from .sets import assign
@@ -123,6 +123,16 @@ def kind(event: Event) -> str:
     return rules.kind({"label": event.label})
 
 
+def ends_rally(event: Event) -> bool:
+    """A whistle: the ball on the floor, off the antenna, or any other end."""
+    return kind(event) in END_LABELS
+
+
+def is_touch(event: Event) -> bool:
+    """A player's touch — not the ball meeting the net or ending the rally."""
+    return kind(event) in ACTOR_LABELS
+
+
 def clip_key(event: Event) -> str:
     return f"{event.time:.3f}"
 
@@ -157,9 +167,9 @@ class Context:
 
     @property
     def markable(self) -> Event:
-        if kind(self.anchor) != "score":
+        if not ends_rally(self.anchor):
             return self.anchor
-        touches = [e for e in self.chain if kind(e) != "score"]
+        touches = [e for e in self.chain if is_touch(e)]
         return touches[-1] if touches else self.prev or self.anchor
 
     def window(self, mode: Window) -> tuple[float, float]:
@@ -168,7 +178,7 @@ class Context:
             return start, max(start, self.rally.end)
         anchor = self.anchor.time
         chain_start = self.chain[0].time if self.chain else anchor
-        if kind(self.anchor) == "score":
+        if ends_rally(self.anchor):
             start = max(0, chain_start - CHAIN_LEAD)
             return start, max(start, anchor + PAD)
         result = (
@@ -245,7 +255,7 @@ class TouchIndex:
         kinds = [
             kind(e)
             for e in self.events_in(rally_index)
-            if kind(e) != "score" and clip_key(e) not in removed
+            if is_touch(e) and clip_key(e) not in removed
         ]
         return {("serve",): "serve_error", ("serve", "receive"): "receive_error"}.get(
             tuple(kinds)
@@ -505,7 +515,7 @@ def project(
         }
 
     action_contexts = [
-        (p, index.context(p)) for p, e in enumerate(index.all) if kind(e) != "score"
+        (p, index.context(p)) for p, e in enumerate(index.all) if is_touch(e)
     ]
     actions = [
         clip(context, number, *index.framing(position, mode))
@@ -538,7 +548,7 @@ def project(
     score_contexts = [rally_ending(r) for r in rallies] + [
         index.ending(e, clip_key(e), None)
         for p, e in enumerate(index.all)
-        if kind(e) == "score" and index.rally_of[p] is None
+        if ends_rally(e) and index.rally_of[p] is None
     ]
     score_contexts.sort(key=lambda c: c.anchor.time)
     visible_scores = [

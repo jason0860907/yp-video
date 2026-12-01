@@ -41,7 +41,7 @@ from yp_video.web.r2_client import all_cut_paths, r2_client
 
 from . import sources
 from .models import IDENTIFICATION_VERSION, Bundle, Event, Rally
-from .projection import clip_key, kind
+from .projection import clip_key, ends_rally
 
 Angle = Literal["baseline", "corner", "high", "center"]
 assert set(get_args(Angle)) == set(USER_CUT_KINDS)
@@ -78,7 +78,7 @@ def prelabels(bundle: Bundle) -> tuple[list[dict], list[dict]]:
     removed_scores = {c.key for c in corrections.scores if c.removed} if corrections else set()
 
     def kept(event: Event) -> bool:
-        removed = removed_scores if kind(event) == "score" else removed_actions
+        removed = removed_scores if ends_rally(event) else removed_actions
         return clip_key(event) not in removed
 
     def fields(event: Event) -> dict:

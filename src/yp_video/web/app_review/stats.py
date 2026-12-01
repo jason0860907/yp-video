@@ -2,7 +2,7 @@
 ``MatchFindings`` over the projection's clips, without the parts that need a
 court calibration (球路, 球速與高度 and the court findings).
 
-Inputs are what the App reads: every surviving touch of the five kinds
+Inputs are what the App reads: every surviving player touch
 (outside rallies too), one score clip per point, and each rally's winner —
 as a team once the user has said where theirs stood (``team_sides``), else
 the camera-frame side.
@@ -11,9 +11,12 @@ the camera-frame side.
 from collections import Counter
 from typing import Literal, TypedDict
 
+from yp_video.contracts.action import ACTION_LABELS_ORDERED, ACTOR_LABELS
+
 from .models import Rally, TeamSides
 
-KINDS = ["serve", "receive", "set", "spike", "block"]
+#: The touches a player makes, in rally order — the App's TouchKind.filterable.
+KINDS = [label for label in ACTION_LABELS_ORDERED if label in ACTOR_LABELS]
 OPPOSITE = {"left": "right", "right": "left", "near": "far", "far": "near", "us": "them", "them": "us"}
 # ``LossReason`` group order on the card: teams first, then sides.
 SIDE_ORDER = ["us", "them", "left", "right", "near", "far"]
