@@ -232,6 +232,35 @@ def test_compute_places_feet_lifts_contacts_and_keeps_reasons():
     assert [(a["from"], a["to"]) for a in result["arcs"]] == [("f30", "f60")]
 
 
+def test_a_net_contact_sits_on_the_net_and_joins_the_flights():
+    # A corner camera, so the net's plane is seen at an angle.
+    see = _pinhole(center=(21.0, -6.0, 3.0))
+    calibration = _calibration(see)
+    events = [
+        {"id": "f30", "frame": 30, "time": 1.0, "label": "spike", "ball": see((6.0, 3.0, 3.0)), "rally_id": 1},
+        {"id": "f45", "frame": 45, "time": 1.5, "label": "net", "ball": see((9.0, 4.0, 2.3)), "rally_id": 1},
+        {"id": "f75", "frame": 75, "time": 2.5, "label": "receive", "ball": see((11.0, 4.0, 0.8)), "rally_id": 1},
+    ]
+    feet = {"f30": see((6.0, 3.0, 0.0)), "f75": see((11.0, 4.0, 0.0))}
+    result = positions.compute(calibration, events, feet, None)
+    net = next(e for e in result["events"] if e["id"] == "f45")
+    assert net["ball_3d"] == pytest.approx([9.0, 4.0, 2.3], abs=0.01)
+    assert net["court_xy"] == pytest.approx([9.0, 4.0], abs=0.01) and net["foot_image"] is None
+    assert [(a["from"], a["to"]) for a in result["arcs"]] == [("f30", "f45"), ("f45", "f75")]
+
+
+def test_a_net_contact_is_unplaced_when_the_camera_sees_the_net_edge_on_or_the_ray_misses_it():
+    on_net_line = _pinhole()  # centred on the net's plane
+    events = [{"id": "f45", "frame": 45, "time": 1.5, "label": "net", "ball": on_net_line((9.0, 4.0, 2.3)), "rally_id": 1}]
+    (net,) = positions.compute(_calibration(on_net_line), events, {}, None)["events"]
+    assert net["ball_3d"] is None and net["reason"] == "net edge on"
+
+    corner = _pinhole(center=(21.0, -6.0, 3.0))
+    high = [{**events[0], "ball": corner((9.0, 4.0, 4.5))}]
+    (net,) = positions.compute(_calibration(corner), high, {}, None)["events"]
+    assert net["ball_3d"] is None and net["reason"] == "off the net"
+
+
 def test_segments_place_each_touch_through_the_camera_of_its_time():
     # The camera moved at 2.5 s: a touch after it is seen through the new one.
     before, after = _pinhole(), _pinhole(center=(7.0, -11.0, 2.5))

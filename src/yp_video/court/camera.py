@@ -155,6 +155,18 @@ def lift(camera: Camera, ball_xy: tuple[float, float], foot: tuple[float, float]
     return c + s * d if s > 0 else None
 
 
+def cross_x(camera: Camera, ball_xy: tuple[float, float], x: float) -> np.ndarray | None:
+    """Where the ball's image ray crosses the vertical plane at court length
+    `x` (the net's, for a net contact), or None when the plane lies behind
+    the camera or along the ray."""
+    c = np.array(camera.center)
+    d = camera.ray(ball_xy)
+    if abs(d[0]) < 1e-9:
+        return None
+    s = (x - c[0]) / d[0]
+    return c + s * d if s > 0 else None
+
+
 def arc(p0: np.ndarray, p1: np.ndarray, duration: float, samples: int = 16) -> np.ndarray:
     """The ballistic path from p0 to p1 taking `duration` seconds (no drag).
 

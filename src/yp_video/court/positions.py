@@ -22,6 +22,7 @@ from typing import Literal, NotRequired, TypedDict
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
+from yp_video.contracts.action import END_LABELS
 from yp_video.court import camera, geometry, trajectory
 from yp_video.court.annotations import Calibration
 
@@ -32,11 +33,12 @@ MAX_CONTACT_Z_M = 4.5
 #: Longest gap between two touches still drawn as one flight. Past this the
 #: ball has surely been touched in between by something unlabeled.
 MAX_FLIGHT_S = 2.0
-#: Where the ball came down, not a touch anyone made. The model does not
-#: spot ground yet, so its floor landings still arrive as score. An antenna
-#: hit stays with them, as it did when it was labelled score.
-LANDING_LABELS = frozenset({"ground", "antenna", "score"})
 SERVE_LABEL = "serve"
+#: The ball meeting the net: no player touched it, it was on the net's plane.
+NET_LABEL = "net"
+#: How far above the net top a net contact can still be (the ball's
+#: radius, and a tape the ball rolls over).
+NET_TOP_SLACK_M = 0.3
 #: How far inside its end line a server's feet may still be placed: a jump
 #: serve is struck in the air past the line, and far feet project long.
 SERVE_INSIDE_M = 2.0
@@ -101,8 +103,10 @@ class PositionedEvent(TypedDict):
     #: The ball at the touch, metres; None without a camera or ball point.
     ball_3d: tuple[float, float, float] | None
     #: Why court_xy is None: occluded, no association, no detection,
-    #: outside rally, no takeoff, off court, ball hidden, or not the server
-    #: (a serve whose actor stands nowhere near its end line).
+    #: outside rally, no takeoff, off court, ball hidden, not the server
+    #: (a serve whose actor stands nowhere near its end line), net edge on
+    #: (the camera stands in the net's plane) or off the net (a net contact
+    #: whose ray misses the net).
     reason: str | None
 
 
@@ -158,6 +162,23 @@ def _lift(cam: camera.Camera | None, ball: Sequence[float] | None, court_xy: np.
         return None
     point = camera.lift(cam, tuple(ball), tuple(court_xy))
     return point if point is not None and 0 <= point[2] <= MAX_CONTACT_Z_M else None
+
+
+def _on_net(
+    cam: camera.Camera | None, ball: Sequence[float] | None, net_height_m: float,
+) -> tuple[np.ndarray | None, np.ndarray | None, str | None]:
+    """A net contact's (court_xy, ball_3d, reason): the ball's image ray
+    meets the net's plane, at most NET_TOP_SLACK_M over its top — no feet to
+    ask, the net itself fixes the depth. A camera standing in that plane
+    sees it edge on, so where the ray crosses says nothing."""
+    if ball is None:
+        return None, None, "ball hidden"
+    if cam is None or abs(cam.center[0] - geometry.COURT_LENGTH / 2) < MIN_LINE_OFFSET_M:
+        return None, None, "net edge on"
+    point = camera.cross_x(cam, tuple(ball), geometry.COURT_LENGTH / 2)
+    if point is None or not 0 <= point[2] <= net_height_m + NET_TOP_SLACK_M or not _in_play_area(point[:2]):
+        return None, None, "off the net"
+    return point[:2], point, None
 
 
 def _serve_end(placed: list[dict], k: int) -> float | None:
@@ -286,7 +307,7 @@ def _flights(events: list[dict], cam: camera.Camera | None, aspect: float, track
         sent = {arc["from"] for arc in arcs}
         for a, b in zip(events, [*events[1:], None]):
             # A landing sends nothing: what follows it is a bounce.
-            if a["id"] in sent or a["ball_3d"] is None or a["rally_id"] is None or a["label"] in LANDING_LABELS:
+            if a["id"] in sent or a["ball_3d"] is None or a["rally_id"] is None or a["label"] in END_LABELS:
                 continue
             if b is not None and (b["rally_id"] != a["rally_id"] or not 0 < b["time"] - a["time"] <= MAX_FLIGHT_S):
                 b = None
@@ -389,13 +410,15 @@ def compute(calibration: Calibration, events: Sequence[Mapping], feet: Feet, tra
     for event in sorted(events, key=lambda e: e["time"]):
         ball = event.get("ball")
         foot = None
-        if event["label"] in LANDING_LABELS:
+        if event["label"] in END_LABELS:
             # On the floor, so the floor homography places it on its own.
             court_xy = geometry.project(to_court, np.array([ball]))[0] if ball else None
             reason = "ball hidden" if ball is None else None if _in_play_area(court_xy) else "off court"
             if reason:
                 court_xy = None
             ball_3d = np.array([court_xy[0], court_xy[1], 0.0]) if court_xy is not None else None
+        elif event["label"] == NET_LABEL:
+            court_xy, ball_3d, reason = _on_net(cam, ball, calibration.net_height_m)
         else:
             found = feet.get(event["id"], "no detection")
             if isinstance(found, str):
