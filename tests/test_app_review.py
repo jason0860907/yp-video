@@ -751,9 +751,12 @@ def test_library_source_joins_synced_rallies_and_named_identification(monkeypatc
     ]
     assert loaded.identification.job_id == "identify"
     # A run the App no longer reads: dropped with a note, as the App does.
-    payloads[f"reid/user/{MATCH}/identify.json"]["version"] = 6
+    payloads[f"reid/user/{MATCH}/identify.json"]["version"] = 5
     old_run, notes = sources.match_bundle(lib, row)
-    assert old_run.identification is None and "version 6" in notes[0]
+    assert old_run.identification is None and "version 5" in notes[0]
+    # A v6 run predates the vectors but keeps its appearances, as in the App.
+    payloads[f"reid/user/{MATCH}/identify.json"]["version"] = 6
+    assert sources.match_bundle(lib, row)[0].identification.version == 6
     payloads[f"reid/user/{MATCH}/identify.json"]["version"] = 7
     b.corrections.player_identification.result_id = "../x"
     payloads["corrections/user/match.json"] = {

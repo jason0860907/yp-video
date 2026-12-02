@@ -40,7 +40,7 @@ from yp_video.web import action_annotations
 from yp_video.web.r2_client import all_cut_paths, r2_client
 
 from . import sources
-from .models import IDENTIFICATION_VERSION, Bundle, Event, Rally
+from .models import IDENTIFICATION_VERSIONS, Bundle, Event, Rally
 from .projection import clip_key, ends_rally
 
 Angle = Literal["baseline", "corner", "high", "center"]
@@ -307,4 +307,4 @@ def _identification(bundle: Bundle, row: dict) -> dict | None:
     if not key:
         return None
     blob = sources.customer.read_json(key)
-    return blob if blob.get("version") == IDENTIFICATION_VERSION else None
+    return blob if blob.get("version") in IDENTIFICATION_VERSIONS else None

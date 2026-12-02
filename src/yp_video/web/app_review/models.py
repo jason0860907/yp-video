@@ -188,11 +188,14 @@ class Unit(Artifact):
     events: list[str]
 
 
-IDENTIFICATION_VERSION = 7
+# The App reads both: 7 carries the unit vectors it groups players from, 6
+# predates them (its appearances and the names given them stay). Drop 6 with
+# the App's once no v6 result is left.
+IDENTIFICATION_VERSIONS = (6, 7)
 
 
 class Identification(Artifact):
-    version: Literal[7]
+    version: Literal[6, 7]
     job_id: str
     user_id: str
     match_id: str
