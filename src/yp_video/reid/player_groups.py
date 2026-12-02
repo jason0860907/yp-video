@@ -1,0 +1,198 @@
+"""Split one video's appearances (units) into up to 15 players.
+
+The reference the App's Swift port is checked against
+(``VolleyIQ/VolleyIQTests/Fixtures/player_groups.json``), so it is plain
+numpy with every tie broken by index — no scipy, whose tie order the port
+could not reproduce.
+
+1. Must-links (the user's merges) join units up front; everything else
+   starts on its own.
+2. Seeds: average-linkage agglomeration from the tightest pair upward,
+   never merging two clusters that conflict — a cannot-link between them,
+   or two units on different halves of one set. It stops the first time
+   ``seeds`` clusters hold at least ``min_seed_events`` touches; a video
+   that never gets there keeps the moment it had the most. Seeds within
+   ``join_distance`` of each other then merge: one person can reach the
+   seed size twice before the twelfth player does.
+3. Every other must-link component joins its nearest non-conflicting seed
+   within ``join_distance`` (average cosine distance to the seed's
+   members), closest components first.
+4. What is left agglomerates on its own up to ``join_distance``; its
+   biggest groups fill the players up to ``seeds + extra``. Everything else is -1:
+   wrongly splitting one person costs less than merging two.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class GroupParams:
+    seeds: int
+    extra: int
+    #: Touches a cluster needs to count as a seed.
+    min_seed_events: int
+    #: Average cosine distance within which a unit joins a group.
+    join_distance: float
+
+
+PLAYER_GROUP_PARAMS = GroupParams(seeds=12, extra=3, min_seed_events=4, join_distance=0.05)
+
+
+class _Clusters:
+    """Constrained average-linkage state over must-link components."""
+
+    def __init__(self, members, dist, events, halves, cannot):
+        self.members = [list(m) for m in members]
+        k = len(self.members)
+        self.events = [sum(events[i] for i in m) for m in self.members]
+        self.active = [True] * k
+        self.d = np.full((k, k), np.inf)
+        for a in range(k):
+            for b in range(a + 1, k):
+                self.d[a, b] = self.d[b, a] = dist[np.ix_(self.members[a], self.members[b])].mean()
+        self.conflict = np.zeros((k, k), dtype=bool)
+        sides = [{} for _ in range(k)]
+        owner = {i: c for c, m in enumerate(self.members) for i in m}
+        for c, m in enumerate(self.members):
+            for i in m:
+                if halves[i] is not None:
+                    sides[c].setdefault(halves[i][0], set()).add(halves[i][1])
+        for a in range(k):
+            for b in range(a + 1, k):
+                clash = any(len(sides[a][s] | sides[b][s]) > 1 for s in sides[a] if s in sides[b])
+                self.conflict[a, b] = self.conflict[b, a] = clash
+        for i, j in cannot:
+            a, b = owner.get(i), owner.get(j)
+            if a is not None and b is not None and a != b:
+                self.conflict[a, b] = self.conflict[b, a] = True
+
+    def closest(self) -> tuple[int, int, float] | None:
+        """The nearest mergeable pair; ties go to the smallest (a, b)."""
+        if sum(self.active) < 2:
+            return None
+        masked = np.where(self.conflict, np.inf, self.d)
+        masked[np.tril_indices(len(masked))] = np.inf
+        inactive = ~np.array(self.active, dtype=bool)
+        masked[inactive, :] = np.inf
+        masked[:, inactive] = np.inf
+        flat = int(np.argmin(masked))
+        a, b = divmod(flat, len(masked))
+        return (a, b, float(masked[a, b])) if np.isfinite(masked[a, b]) else None
+
+    def merge(self, a: int, b: int) -> None:
+        na, nb = len(self.members[a]), len(self.members[b])
+        row = (na * self.d[a] + nb * self.d[b]) / (na + nb)
+        self.d[a], self.d[:, a] = row, row
+        self.d[a, a] = np.inf
+        self.conflict[a] |= self.conflict[b]
+        self.conflict[:, a] = self.conflict[a]
+        self.members[a] += self.members[b]
+        self.events[a] += self.events[b]
+        self.members[b], self.events[b], self.active[b] = [], 0, False
+        self.d[b], self.d[:, b] = np.inf, np.inf
+
+    def groups(self) -> list[list[int]]:
+        return [sorted(m) for m, on in zip(self.members, self.active) if on]
+
+
+def _components(units: list[int], must: Sequence[tuple[int, int]]) -> list[list[int]]:
+    """Must-link components over ``units``, ordered by their first unit."""
+    parent = {i: i for i in units}
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in must:
+        if i in parent and j in parent:
+            a, b = find(i), find(j)
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+    out: dict[int, list[int]] = {}
+    for i in units:
+        out.setdefault(find(i), []).append(i)
+    return sorted(out.values(), key=lambda m: m[0])
+
+
+def _by_size(groups, events):
+    """Most touches first; ties by first unit."""
+    return sorted(groups, key=lambda m: (-sum(events[i] for i in m), m[0]))
+
+
+def player_groups(
+    vectors: np.ndarray,
+    events: Sequence[int],
+    halves: Sequence[tuple[int, int] | None],
+    must: Sequence[tuple[int, int]] = (),
+    cannot: Sequence[tuple[int, int]] = (),
+    params: GroupParams = PLAYER_GROUP_PARAMS,
+) -> list[int]:
+    """Group label per unit: seeds 0.., then extras; -1 unassigned.
+
+    ``vectors`` are L2-normalized unit centroids (a NaN row takes no part);
+    ``halves`` each unit's (set index, half 0/1), None when unknown. Units in
+    rallies outside every set are the caller's to leave out.
+    """
+    n = len(events)
+    labels = [-1] * n
+    vectors = np.asarray(vectors, dtype=float).reshape(n, -1)
+    valid = [i for i in range(n) if np.isfinite(vectors[i]).all()]
+    if not valid:
+        return labels
+    dist = np.clip(1.0 - vectors @ np.nan_to_num(vectors).T, 0.0, 2.0)
+    components = _components(valid, must)
+
+    def big(c: _Clusters) -> list[list[int]]:
+        return [sorted(m) for m, e, on in zip(c.members, c.events, c.active)
+                if on and e >= params.min_seed_events]
+
+    clusters = _Clusters(components, dist, events, halves, cannot)
+    best = big(clusters)
+    while len(best) < params.seeds and (pair := clusters.closest()) is not None:
+        clusters.merge(pair[0], pair[1])
+        now = big(clusters)
+        if len(now) > len(best):
+            best = now
+    # One person can reach the seed size twice before the twelfth player
+    # does: seeds within join_distance of each other are one player.
+    joined_seeds = _Clusters(best, dist, events, halves, cannot)
+    while (pair := joined_seeds.closest()) is not None and pair[2] <= params.join_distance:
+        joined_seeds.merge(pair[0], pair[1])
+    seeds = _by_size(joined_seeds.groups(), events)
+
+    seeded = {i for m in seeds for i in m}
+    rest = [m for m in components if m[0] not in seeded]
+    if seeds and rest:
+        pool = _Clusters(seeds + rest, dist, events, halves, cannot)
+        s = len(seeds)
+        order = sorted(range(s, len(pool.members)), key=lambda c: (pool.d[c, :s].min(), pool.members[c][0]))
+        joined = set()
+        for c in order:
+            fits = [g for g in range(s) if not pool.conflict[g, c] and pool.d[g, c] <= params.join_distance]
+            if fits:
+                g = min(fits, key=lambda g: (pool.d[g, c], g))
+                seeds[g] = seeds[g] + pool.members[c]
+                pool.conflict[g] |= pool.conflict[c]
+                pool.conflict[:, g] = pool.conflict[g]
+                joined.add(c)
+        rest = [pool.members[c] for c in range(s, len(pool.members)) if c not in joined]
+
+    extras = []
+    room = params.seeds + params.extra - len(seeds)
+    if rest and room > 0:
+        leftovers = _Clusters(rest, dist, events, halves, cannot)
+        while (pair := leftovers.closest()) is not None and pair[2] <= params.join_distance:
+            leftovers.merge(pair[0], pair[1])
+        extras = _by_size(leftovers.groups(), events)[:room]
+
+    for label, group in enumerate(seeds + extras):
+        for i in group:
+            labels[i] = label
+    return labels
