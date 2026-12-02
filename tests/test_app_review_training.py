@@ -136,7 +136,7 @@ def env(tmp_path, monkeypatch):
 
 #: The match's advanced analysis: the toucher of the serve and the receive.
 REID = {
-    "version": 6, "job_id": "run1", "user_id": "u1", "match_id": "m1", "units": [],
+    "version": 7, "job_id": "run1", "user_id": "u1", "match_id": "m1", "units": [],
     "actors": {"f300": [0.1, 0.2, 0.3, 0.6], "f330": [0.5, 0.2, 0.6, 0.8]},
 }
 

@@ -188,11 +188,11 @@ class Unit(Artifact):
     events: list[str]
 
 
-IDENTIFICATION_VERSION = 6
+IDENTIFICATION_VERSION = 7
 
 
 class Identification(Artifact):
-    version: Literal[6]
+    version: Literal[7]
     job_id: str
     user_id: str
     match_id: str
