@@ -1,10 +1,8 @@
 """Contracts for complete frames and the client-cuttable suggestion tree."""
 
 import numpy as np
-from scipy.cluster.hierarchy import fcluster
 
 from yp_video.extraction.identify import _full_frame
-from yp_video.reid.identity import linkage_tree
 
 
 def test_landscape_export_keeps_the_complete_frame_and_ratio():
@@ -53,59 +51,15 @@ def test_invalid_boxes_are_rejected():
     assert _full_frame(frame, [100, 100, 300]) is None
 
 
-def _cut_like_the_app(unit_count, merges, threshold):
-    parent = list(range(unit_count))
-
-    def find(node):
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
-    subtree_max = [0.0] * (2 * unit_count - 1)
-    leaf = list(range(unit_count)) + [0] * (unit_count - 1)
-    for index, (left, right, distance, _size) in enumerate(merges):
-        left, right = int(left), int(right)
-        node = unit_count + index
-        subtree_max[node] = max(distance, subtree_max[left], subtree_max[right])
-        leaf[node] = leaf[left]
-        if subtree_max[node] <= threshold:
-            root_left, root_right = find(leaf[left]), find(leaf[right])
-            if root_left != root_right:
-                parent[root_right] = root_left
-    return [find(index) for index in range(unit_count)]
-
-
-def _partition(labels):
-    groups = {}
-    for index, label in enumerate(labels):
-        groups.setdefault(label, []).append(index)
-    return sorted(tuple(group) for group in groups.values())
-
-
-def test_client_side_slider_cut_matches_scipy():
-    rng = np.random.default_rng(20260821)
-    for _ in range(20):
-        unit_count = int(rng.integers(2, 40))
-        matrix = rng.normal(size=(unit_count, 16))
-        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
-        tree = linkage_tree(matrix)
-        for threshold in np.linspace(0.0, float(tree[:, 2].max()) * 1.1, 25):
-            assert _partition(_cut_like_the_app(unit_count, tree, threshold)) == _partition(
-                fcluster(tree, t=threshold, criterion="distance")
-            )
-
-
 def test_no_action_events_returns_completed_empty_identification():
     from pathlib import Path
     from unittest.mock import patch
 
     from yp_video.extraction.identify import identify_players
     with patch('yp_video.extraction.pipeline.load_events',return_value=[]), \
-         patch('yp_video.action.spot_pass.run_spot_pass') as inference, \
-         patch('yp_video.extraction.identify.threshold_calibration',return_value={'min':.2,'max':.8,'default':.5,'step':.01}):
+         patch('yp_video.action.spot_pass.run_spot_pass') as inference:
         result=identify_players(Path('/tmp/empty.mp4'),fusion_checkpoint=Path('/tmp/model.pt'))
-    assert not result.units and not result.linkage
+    assert not result.units and result.vectors.shape == (0, 0)
     inference.assert_not_called()
 
 
@@ -128,14 +82,15 @@ def _result(vectors):
     from yp_video.extraction.identify import IdentifyResult, IdentifyUnit
 
     units = tuple(IdentifyUnit(key=f"e:{i}", event_ids=(str(i),), images=()) for i in range(len(vectors)))
-    return IdentifyResult(embedder="clip-reident-masked-win30", units=units, linkage=(), threshold={},
+    return IdentifyResult(embedder="clip-reident-masked-win30", units=units,
                           vectors=vectors, feet={}, actors={}, ball=None, court_guides=[], court_points={})
 
 
 def test_cli_writes_unit_vectors_as_float16_rows(tmp_path):
     vectors = np.array([[0.6, 0.8, 0.0], [0.0, 0.6, 0.8]], dtype=np.float32)
     payload, raw = _run_cli(tmp_path, _result(vectors))
-    assert payload["version"] == 7
+    assert payload["version"] == 8
+    assert "linkage" not in payload and "threshold" not in payload
     assert payload["vector_dim"] == 3
     assert np.array_equal(np.frombuffer(raw, dtype="<f2").reshape(2, 3), vectors.astype("<f2"))
 

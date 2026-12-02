@@ -79,8 +79,9 @@ function title(c: Candidate): string {
   if (c.scope === 'identification') {
     const named = Object.keys(v.unit_roster as Record<string, number>).length;
     const removed = (v.removed_units as string[]).length;
-    const threshold = v.threshold != null ? `, threshold ${v.threshold as number}` : '';
-    return `Person grouping: ${named} groups numbered, ${removed} removed${threshold}`;
+    const linked = ((v.linked_units as unknown[] | null) ?? []).length;
+    const apart = ((v.apart_units as unknown[] | null) ?? []).length;
+    return `Person grouping: ${named} appearances named, ${removed} removed, ${linked} merged, ${apart} taken apart`;
   }
   if (c.scope === 'roster') return `Roster: ${(c.value as unknown[]).length} players`;
   return c.id;

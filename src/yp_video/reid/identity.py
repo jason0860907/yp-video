@@ -223,7 +223,7 @@ def unit_centroids(units: list[Unit], matrix: np.ndarray) -> np.ndarray:
     Split out from ``unit_embeddings`` so a caller that already holds a
     filtered unit list — the identify export drops units whose crops are
     missing from disk — can get centroids for exactly those units, in that
-    order. Order matters there: it becomes the linkage leaf order.
+    order. Order matters there: it is the shipped vectors' row order.
     """
     if not units:
         return np.empty((0, matrix.shape[1] if matrix.ndim == 2 else 0))
@@ -231,15 +231,6 @@ def unit_centroids(units: list[Unit], matrix: np.ndarray) -> np.ndarray:
     stacked /= np.linalg.norm(stacked, axis=1, keepdims=True) + 1e-12
     return stacked
 
-
-def linkage_tree(matrix: np.ndarray):
-    """The average-linkage tree over ``matrix`` rows, or None below two rows.
-
-    Threshold-independent, which is the whole reason it is worth shipping:
-    a client holding the tree re-cuts it at any cutoff in O(n) instead of
-    asking for another O(n²) build per granularity.
-    """
-    return _linkage(matrix)
 
 
 def unit_embeddings(

@@ -32,7 +32,6 @@ import numpy as np
 
 from yp_video.core.frames import video_geometry
 from yp_video.core.progress import ProgressFn
-from yp_video.reid.embedder import threshold_calibration
 
 #: Overall-percent band per phase, tuned to measured cost: dense tracking is
 #: the GPU bill (~14.5 ms/frame over every rally frame); everything after it
@@ -74,8 +73,9 @@ class IdentifyUnit:
     """One person's appearances within the video, as far as tracking can tell — a
     tracklet, or a lone action when tracking lost them.
 
-    THE thing a jersey number gets attached to. The linkage tree groups units
-    for display; correcting one member never changes any other unit.
+    THE thing a player gets attached to. The App groups units into players
+    from ``IdentifyResult.vectors``; correcting one member never changes any
+    other unit.
     """
 
     key: str
@@ -89,11 +89,6 @@ class IdentifyUnit:
 class IdentifyResult:
     embedder: str
     units: tuple[IdentifyUnit, ...]
-    #: scipy average-linkage tree over unit centroids. The app cuts this tree
-    #: locally while the user moves the suggestion-granularity slider.
-    linkage: tuple[tuple[float, float, float, float], ...]
-    #: Calibrated distance band for the active embedder.
-    threshold: dict[str, float]
     #: (n_units, dim) float32 L2-normalized unit centroids, rows in ``units``
     #: order — what the app groups players from. (0, 0) without units.
     vectors: np.ndarray
@@ -160,7 +155,7 @@ def identify_players(
     events = load_events(stem)
     if not events:
         return IdentifyResult(
-            embedder=embedder, units=(), linkage=(), threshold=threshold_calibration(embedder),
+            embedder=embedder, units=(),
             vectors=np.empty((0, 0), np.float32), feet={}, actors={},
             ball=None, court_guides=[], court_points={},
         )
@@ -191,8 +186,6 @@ def identify_players(
     # before grouping so the fixed suggestion ids describe only shipped units.
     exported, kept = _with_images(stem, video_path, records, matrix, tracked, reps_per_unit)
     unit_matrix = identity.unit_centroids(kept, matrix)
-    calibration = threshold_calibration(embedder)
-    tree = identity.linkage_tree(unit_matrix)
     identified = tuple(
         IdentifyUnit(
             key=unit.key,
@@ -207,10 +200,6 @@ def identify_players(
     return IdentifyResult(
         embedder=embedder,
         units=identified,
-        linkage=tuple(tuple(float(value) for value in row) for row in tree)
-        if tree is not None
-        else (),
-        threshold={key: float(value) for key, value in calibration.items()},
         vectors=unit_matrix.astype(np.float32),
         feet=feet,
         actors=actors,
@@ -265,7 +254,7 @@ def _with_images(
     and carries the person's box normalized against that complete frame.
 
     Returns the exported units and matching `Unit` objects in the same order,
-    so linkage leaf indices stay aligned with the shipped appearances.
+    so vector rows stay aligned with the shipped appearances.
     """
     import cv2
     import numpy as np
@@ -396,11 +385,9 @@ def _main() -> None:
         on_progress=report,
     )
     payload = {
-        "version": 7,
+        "version": 8,
         "video": args.video.stem,
         "embedder": result.embedder,
-        "threshold": result.threshold,
-        "linkage": [list(row) for row in result.linkage],
         "vector_dim": int(result.vectors.shape[1]),
         "units": [
             {

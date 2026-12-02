@@ -132,11 +132,14 @@ class ClipCorrection(Artifact):
 
 class IdentificationCorrection(Artifact):
     result_id: str | None = None
-    threshold: float | None = None
     unit_roster: dict[str, int]
     # None is the user's "nobody" mark on a touch, outranking its unit.
     event_overrides: dict[str, int | None]
     removed_units: list[str]
+    # The user's statements the App groups players under: unit pairs that are
+    # one person (merges) and two people (taken apart).
+    linked_units: list[tuple[str, str]] | None = None
+    apart_units: list[tuple[str, str]] | None = None
 
 
 CORRECTIONS_VERSION = "8.0"

@@ -328,7 +328,7 @@ def candidates(bundle: Bundle) -> list[Candidate]:
                     "reason": "Player identity must be confirmed on the actual person crops in Association / ReID; only the review feedback is kept here.",
                 }
             )
-        # Preserve the run-scoped mapping, removed units and threshold even
+        # Preserve the run-scoped mapping, removed units and grouping even
         # when the identification artifact needed to expand it is absent.
         rows.append(
             {
@@ -337,7 +337,7 @@ def candidates(bundle: Bundle) -> list[Candidate]:
                 "value": pi.model_dump(),
                 "clip": None,
                 "rally_index": None,
-                "reason": "Person grouping and thresholds never become training labels directly.",
+                "reason": "Person grouping never becomes training labels directly.",
             }
         )
     if c and bundle.roster:
