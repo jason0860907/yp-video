@@ -28,6 +28,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from yp_video.core.frames import video_geometry
 from yp_video.core.progress import ProgressFn
 from yp_video.reid.embedder import threshold_calibration
@@ -92,6 +94,9 @@ class IdentifyResult:
     linkage: tuple[tuple[float, float, float, float], ...]
     #: Calibrated distance band for the active embedder.
     threshold: dict[str, float]
+    #: (n_units, dim) float32 L2-normalized unit centroids, rows in ``units``
+    #: order — what the app groups players from. (0, 0) without units.
+    vectors: np.ndarray
     #: Event id → the actor's feet in the frame, or why there are none
     #: (extraction/feet.py) — what a court calibration later places on the
     #: floor, after this run's records are gone.
@@ -155,7 +160,8 @@ def identify_players(
     events = load_events(stem)
     if not events:
         return IdentifyResult(
-            embedder=embedder, units=(), linkage=(), threshold=threshold_calibration(embedder), feet={}, actors={},
+            embedder=embedder, units=(), linkage=(), threshold=threshold_calibration(embedder),
+            vectors=np.empty((0, 0), np.float32), feet={}, actors={},
             ball=None, court_guides=[], court_points={},
         )
 
@@ -205,6 +211,7 @@ def identify_players(
         if tree is not None
         else (),
         threshold={key: float(value) for key, value in calibration.items()},
+        vectors=unit_matrix.astype(np.float32),
         feet=feet,
         actors=actors,
         ball=ball,
@@ -373,6 +380,8 @@ def _main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    #: Raw little-endian float16 rows, (n_units, vector_dim), no header.
+    parser.add_argument("--vectors-out", type=Path, required=True)
     parser.add_argument("--fusion-checkpoint", type=Path, required=True)
     parser.add_argument("--reps-per-unit", type=int, default=3)
     args = parser.parse_args()
@@ -387,11 +396,12 @@ def _main() -> None:
         on_progress=report,
     )
     payload = {
-        "version": 6,
+        "version": 7,
         "video": args.video.stem,
         "embedder": result.embedder,
         "threshold": result.threshold,
         "linkage": [list(row) for row in result.linkage],
+        "vector_dim": int(result.vectors.shape[1]),
         "units": [
             {
                 "key": u.key,
@@ -414,6 +424,8 @@ def _main() -> None:
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    args.vectors_out.parent.mkdir(parents=True, exist_ok=True)
+    args.vectors_out.write_bytes(result.vectors.astype("<f2").tobytes())
 
 
 if __name__ == "__main__":

@@ -107,3 +107,40 @@ def test_no_action_events_returns_completed_empty_identification():
         result=identify_players(Path('/tmp/empty.mp4'),fusion_checkpoint=Path('/tmp/model.pt'))
     assert not result.units and not result.linkage
     inference.assert_not_called()
+
+
+def _run_cli(tmp_path, result):
+    import json
+    import sys
+    from unittest.mock import patch
+
+    from yp_video.extraction import identify
+
+    out, vectors = tmp_path / "identify.json", tmp_path / "identify.vectors"
+    argv = ["identify", "--video", str(tmp_path / "v.mp4"), "--out", str(out),
+            "--vectors-out", str(vectors), "--fusion-checkpoint", str(tmp_path / "m.pt")]
+    with patch.object(sys, "argv", argv), patch.object(identify, "identify_players", return_value=result):
+        identify._main()
+    return json.loads(out.read_text(encoding="utf-8")), vectors.read_bytes()
+
+
+def _result(vectors):
+    from yp_video.extraction.identify import IdentifyResult, IdentifyUnit
+
+    units = tuple(IdentifyUnit(key=f"e:{i}", event_ids=(str(i),), images=()) for i in range(len(vectors)))
+    return IdentifyResult(embedder="clip-reident-masked-win30", units=units, linkage=(), threshold={},
+                          vectors=vectors, feet={}, actors={}, ball=None, court_guides=[], court_points={})
+
+
+def test_cli_writes_unit_vectors_as_float16_rows(tmp_path):
+    vectors = np.array([[0.6, 0.8, 0.0], [0.0, 0.6, 0.8]], dtype=np.float32)
+    payload, raw = _run_cli(tmp_path, _result(vectors))
+    assert payload["version"] == 7
+    assert payload["vector_dim"] == 3
+    assert np.array_equal(np.frombuffer(raw, dtype="<f2").reshape(2, 3), vectors.astype("<f2"))
+
+
+def test_no_action_events_writes_empty_vectors(tmp_path):
+    payload, raw = _run_cli(tmp_path, _result(np.empty((0, 0), np.float32)))
+    assert raw == b""
+    assert payload["vector_dim"] == 0
