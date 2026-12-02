@@ -4,6 +4,9 @@
 7.0 keyed them by jersey ``number``. Every pairing in the blob points at that
 number, so it becomes both the id and the jersey: the same people stay paired.
 
+App Review's stored records (``videos/app-feedback/*.json``) that snapshot a
+7.0 bundle are backed up and removed (see ``stale_review``).
+
 Each object is backed up (with its sha256) under
 ``work/data-rewrite-20261202/corrections-backup/<key>`` before it is
 overwritten. Already-8.0 blobs are skipped, so a rerun after a crash is safe.
@@ -17,6 +20,7 @@ import json
 from pathlib import Path
 
 BACKUP = Path(__file__).resolve().parents[2] / "work/data-rewrite-20261202/corrections-backup"
+REVIEWS_BACKUP = BACKUP.parent / "app-feedback-backup"
 
 
 def upgrade(blob: dict) -> dict | None:
@@ -26,12 +30,45 @@ def upgrade(blob: dict) -> dict | None:
         return None
     if version != "7.0":
         raise ValueError(f"Unexpected corrections schema {version!r}")
-    roster = [
+    return {**blob, "schema_version": "8.0", "roster": _people(blob["roster"])}
+
+
+def _people(roster: list[dict]) -> list[dict]:
+    """7.0 jersey-keyed entries as 8.0 people: the number is id and jersey."""
+    return [
         {"id": p["number"], "jersey": p["number"], "name": p["name"],
          "position": p["position"], "hue": p["hue"]}
-        for p in blob["roster"]
+        for p in roster
     ]
-    return {**blob, "schema_version": "8.0", "roster": roster}
+
+
+def stale_review(record: dict) -> bool:
+    """A stored App Review record snapshotting a 7.0 bundle. Records are
+    keyed by the hash of their bundle (``feedback.snapshot_id``), so one
+    can't be rewritten in place: an undecided one is removed — reviewing the
+    match again snapshots the 8.0 state — and a decided one is refused."""
+    bundle = record["bundle"]
+    corrections = bundle.get("corrections")
+    folder = bundle.get("folder_roster") or []
+    stale = bool(corrections and corrections.get("schema_version") != "8.0") or any("number" in p for p in folder)
+    if stale and record.get("decisions"):
+        raise ValueError(f"Review {record['id']} has decisions on a 7.0 bundle")
+    return stale
+
+
+def remove_stale_reviews() -> None:
+    from yp_video.web.app_review.feedback import REVIEW_DIR
+
+    removed = 0
+    for path in sorted(REVIEW_DIR.glob("*.json")):
+        raw = path.read_bytes()
+        if not stale_review(json.loads(raw)):
+            continue
+        REVIEWS_BACKUP.mkdir(parents=True, exist_ok=True)
+        (REVIEWS_BACKUP / path.name).write_bytes(raw)
+        path.unlink()
+        removed += 1
+    print(f"app-feedback: {removed} undecided 7.0 reviews removed")
 
 
 def main() -> None:
@@ -45,6 +82,7 @@ def main() -> None:
         if o["Key"].endswith(".json")
     ]
     converted = skipped = 0
+    BACKUP.parent.mkdir(parents=True, exist_ok=True)
     with (BACKUP.parent / "corrections-original.sha256").open("a") as sums:
         for key in keys:
             raw = client.get_object(Bucket=bucket, Key=key)["Body"].read()
@@ -60,6 +98,7 @@ def main() -> None:
             client.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
             converted += 1
     print(f"{len(keys)} objects: {converted} converted, {skipped} already 8.0")
+    remove_stale_reviews()
 
 
 if __name__ == "__main__":

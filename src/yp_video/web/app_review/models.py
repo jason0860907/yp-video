@@ -93,7 +93,7 @@ class Roster(Artifact):
     """One person on a roster: ``id`` is the identity every pairing names;
     the jersey is optional and only what is printed on the shirt."""
 
-    id: int = Field(ge=1)
+    id: int = Field(ge=0)
     jersey: int | None = Field(default=None, ge=0, le=999)
     name: str
     position: str

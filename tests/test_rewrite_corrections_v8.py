@@ -45,3 +45,24 @@ def test_upgrade_skips_v8():
 def test_upgrade_refuses_unknown_version():
     with pytest.raises(ValueError):
         rewrite.upgrade(_v7(schema_version="6.0"))
+
+
+def test_undecided_v7_review_is_stale():
+    record = {"id": "r", "decisions": {}, "bundle": {"corrections": _v7(), "folder_roster": None}}
+    assert rewrite.stale_review(record)
+    folder_only = {"id": "r", "decisions": {}, "bundle": {
+        "corrections": None, "folder_roster": [{"number": 0, "name": "", "position": "", "hue": 1}]}}
+    assert rewrite.stale_review(folder_only)
+
+
+def test_v8_review_is_kept():
+    v8 = rewrite.upgrade(_v7())
+    record = {"id": "r", "decisions": {}, "bundle": {"corrections": v8, "folder_roster": v8["roster"]}}
+    assert not rewrite.stale_review(record)
+    assert not rewrite.stale_review({"id": "r", "bundle": {"corrections": None, "folder_roster": None}})
+
+
+def test_decided_v7_review_is_refused():
+    record = {"id": "r", "decisions": {"x": {}}, "bundle": {"corrections": _v7(), "folder_roster": None}}
+    with pytest.raises(ValueError):
+        rewrite.stale_review(record)

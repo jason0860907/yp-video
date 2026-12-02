@@ -834,3 +834,9 @@ def test_roster_rejects_a_jersey_worn_twice():
             {"id": 1, "jersey": 7, "name": "a", "position": "", "hue": 0},
             {"id": 2, "jersey": 7, "name": "b", "position": "", "hue": 0},
         ])
+
+
+def test_jersey_zero_keeps_id_zero():
+    # 7.0 numbers ran from 0, and the rewrite makes the number the id.
+    b = bundle([], folder_roster=[{"id": 0, "jersey": 0, "name": "", "position": "", "hue": 0}])
+    assert b.roster[0].id == 0
