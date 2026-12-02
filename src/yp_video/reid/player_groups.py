@@ -8,9 +8,8 @@ could not reproduce.
 1. Must-links (the user's merges) join units up front; everything else
    starts on its own.
 2. Seeds: average-linkage agglomeration from the tightest pair upward,
-   never merging two clusters that conflict — a cannot-link between them,
-   or two units on different halves of one set. It stops the first time
-   ``seeds`` clusters hold at least ``min_seed_events`` touches; a video
+   never merging across one of the user's cannot-links. It stops the first
+   time ``seeds`` clusters hold at least ``min_seed_events`` touches; a video
    that never gets there keeps the moment it had the most. Seeds within
    ``join_distance`` of each other then merge: one person can reach the
    seed size twice before the twelfth player does.
@@ -18,8 +17,14 @@ could not reproduce.
    within ``join_distance`` (average cosine distance to the seed's
    members), closest components first.
 4. What is left agglomerates on its own up to ``join_distance``; its
-   biggest groups fill the players up to ``seeds + extra``. Everything else is -1:
-   wrongly splitting one person costs less than merging two.
+   biggest groups fill the players up to ``seeds + extra``. Everything else
+   is -1: wrongly splitting one person costs less than merging two.
+
+Only the user's statements constrain the grouping. Rules that are right
+almost always — two halves of one set, two tracklets alive together — made
+it worse on the labeled sideline videos (F0.5 .679 without either, .659
+with halves, .637 with both): one early wrong merge then conflicts with the
+right person forever (work/player-groups-20261202).
 """
 
 from __future__ import annotations
@@ -40,13 +45,18 @@ class GroupParams:
     join_distance: float
 
 
-PLAYER_GROUP_PARAMS = GroupParams(seeds=12, extra=3, min_seed_events=4, join_distance=0.05)
+#: Measured 2026-12-02 on five ReID-labeled sideline videos (human names,
+#: work/player-groups-20261202/measure.py): pairwise precision .743 / recall
+#: .505 / F0.5 .679 with 13% of touches unassigned, against today's App cut
+#: at .637 / .647 / .639. 10 / 0.011 scored F0.5 .687 but leaves 18%
+#: unassigned — within five videos' noise, so the user-approved 8 / 0.012.
+PLAYER_GROUP_PARAMS = GroupParams(seeds=12, extra=3, min_seed_events=8, join_distance=0.012)
 
 
 class _Clusters:
     """Constrained average-linkage state over must-link components."""
 
-    def __init__(self, members, dist, events, halves, cannot):
+    def __init__(self, members, dist, events, clash):
         self.members = [list(m) for m in members]
         k = len(self.members)
         self.events = [sum(events[i] for i in m) for m in self.members]
@@ -56,20 +66,9 @@ class _Clusters:
             for b in range(a + 1, k):
                 self.d[a, b] = self.d[b, a] = dist[np.ix_(self.members[a], self.members[b])].mean()
         self.conflict = np.zeros((k, k), dtype=bool)
-        sides = [{} for _ in range(k)]
-        owner = {i: c for c, m in enumerate(self.members) for i in m}
-        for c, m in enumerate(self.members):
-            for i in m:
-                if halves[i] is not None:
-                    sides[c].setdefault(halves[i][0], set()).add(halves[i][1])
         for a in range(k):
             for b in range(a + 1, k):
-                clash = any(len(sides[a][s] | sides[b][s]) > 1 for s in sides[a] if s in sides[b])
-                self.conflict[a, b] = self.conflict[b, a] = clash
-        for i, j in cannot:
-            a, b = owner.get(i), owner.get(j)
-            if a is not None and b is not None and a != b:
-                self.conflict[a, b] = self.conflict[b, a] = True
+                self.conflict[a, b] = self.conflict[b, a] = clash[np.ix_(self.members[a], self.members[b])].any()
 
     def closest(self) -> tuple[int, int, float] | None:
         """The nearest mergeable pair; ties go to the smallest (a, b)."""
@@ -121,6 +120,15 @@ def _components(units: list[int], must: Sequence[tuple[int, int]]) -> list[list[
     return sorted(out.values(), key=lambda m: m[0])
 
 
+def _unit_clash(n, cannot) -> np.ndarray:
+    """Unit pairs the user said are two people."""
+    clash = np.zeros((n, n), dtype=bool)
+    for i, j in cannot:
+        if 0 <= i < n and 0 <= j < n and i != j:
+            clash[i, j] = clash[j, i] = True
+    return clash
+
+
 def _by_size(groups, events):
     """Most touches first; ties by first unit."""
     return sorted(groups, key=lambda m: (-sum(events[i] for i in m), m[0]))
@@ -129,7 +137,6 @@ def _by_size(groups, events):
 def player_groups(
     vectors: np.ndarray,
     events: Sequence[int],
-    halves: Sequence[tuple[int, int] | None],
     must: Sequence[tuple[int, int]] = (),
     cannot: Sequence[tuple[int, int]] = (),
     params: GroupParams = PLAYER_GROUP_PARAMS,
@@ -137,8 +144,8 @@ def player_groups(
     """Group label per unit: seeds 0.., then extras; -1 unassigned.
 
     ``vectors`` are L2-normalized unit centroids (a NaN row takes no part);
-    ``halves`` each unit's (set index, half 0/1), None when unknown. Units in
-    rallies outside every set are the caller's to leave out.
+    ``must``/``cannot`` the user's same-person / different-person pairs.
+    Units in rallies outside every set are the caller's to leave out.
     """
     n = len(events)
     labels = [-1] * n
@@ -148,12 +155,13 @@ def player_groups(
         return labels
     dist = np.clip(1.0 - vectors @ np.nan_to_num(vectors).T, 0.0, 2.0)
     components = _components(valid, must)
+    clash = _unit_clash(n, cannot)
 
     def big(c: _Clusters) -> list[list[int]]:
         return [sorted(m) for m, e, on in zip(c.members, c.events, c.active)
                 if on and e >= params.min_seed_events]
 
-    clusters = _Clusters(components, dist, events, halves, cannot)
+    clusters = _Clusters(components, dist, events, clash)
     best = big(clusters)
     while len(best) < params.seeds and (pair := clusters.closest()) is not None:
         clusters.merge(pair[0], pair[1])
@@ -162,15 +170,17 @@ def player_groups(
             best = now
     # One person can reach the seed size twice before the twelfth player
     # does: seeds within join_distance of each other are one player.
-    joined_seeds = _Clusters(best, dist, events, halves, cannot)
+    joined_seeds = _Clusters(best, dist, events, clash)
     while (pair := joined_seeds.closest()) is not None and pair[2] <= params.join_distance:
         joined_seeds.merge(pair[0], pair[1])
-    seeds = _by_size(joined_seeds.groups(), events)
+    # A video can start with more than ``seeds`` big units; the rest wait
+    # their turn like any other unit.
+    seeds = _by_size(joined_seeds.groups(), events)[: params.seeds]
 
     seeded = {i for m in seeds for i in m}
     rest = [m for m in components if m[0] not in seeded]
     if seeds and rest:
-        pool = _Clusters(seeds + rest, dist, events, halves, cannot)
+        pool = _Clusters(seeds + rest, dist, events, clash)
         s = len(seeds)
         order = sorted(range(s, len(pool.members)), key=lambda c: (pool.d[c, :s].min(), pool.members[c][0]))
         joined = set()
@@ -187,7 +197,7 @@ def player_groups(
     extras = []
     room = params.seeds + params.extra - len(seeds)
     if rest and room > 0:
-        leftovers = _Clusters(rest, dist, events, halves, cannot)
+        leftovers = _Clusters(rest, dist, events, clash)
         while (pair := leftovers.closest()) is not None and pair[2] <= params.join_distance:
             leftovers.merge(pair[0], pair[1])
         extras = _by_size(leftovers.groups(), events)[:room]
