@@ -99,3 +99,34 @@ def test_never_more_than_fifteen_groups():
     labels = player_groups(vectors, events,
                            params=GroupParams(seeds=12, extra=3, min_seed_events=2, join_distance=0.05))
     assert max(labels) == 14
+
+
+def test_no_units_returns_no_labels():
+    assert player_groups(np.empty((0, 0)), [], params=PARAMS) == []
+    assert player_groups(np.empty((0, DIM)), [], params=PARAMS) == []
+
+
+def test_unnormalized_rows_group_like_normalized():
+    # float16 rows arrive a hair off unit length; scale them far more than that.
+    vectors, events, _ = _people([(6, 3)] * 12 + [(2, 1)] * 3, noise=0.004)
+    scales = np.random.default_rng(9).uniform(0.5, 2.0, size=(len(vectors), 1))
+    assert player_groups(vectors * scales, events, params=PARAMS) == player_groups(vectors, events, params=PARAMS)
+
+
+def test_short_clip_never_merges_different_people_into_a_seed():
+    # Six people, then ten strangers in five look-alike pairs (each pair far
+    # beyond join_distance apart, yet nearer than anyone else): twelve seeds
+    # are out of reach, and pairing strangers would add seeds.
+    vectors, events, person = _people([(3, 4)] * 6, seed=11)
+    rng = np.random.default_rng(12)
+    for pair in range(5):
+        centre = rng.normal(size=DIM)
+        centre /= np.linalg.norm(centre)
+        for _ in range(2):
+            v = centre + rng.normal(scale=0.15, size=DIM)
+            vectors = np.vstack([vectors, v / np.linalg.norm(v)])
+            events.append(4)
+            person.append(6 + len(person) - 18)
+    labels = player_groups(vectors, events, params=GroupParams(seeds=12, extra=3, min_seed_events=8,
+                                                               join_distance=0.012))
+    assert all(len(who) == 1 for who in _groups_of(labels, person).values())

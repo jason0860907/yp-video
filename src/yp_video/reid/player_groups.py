@@ -7,15 +7,17 @@ could not reproduce.
 
 1. Must-links (the user's merges) join units up front; everything else
    starts on its own.
-2. Seeds: average-linkage agglomeration from the tightest pair upward,
-   never merging across one of the user's cannot-links. It stops the first
-   time ``seeds`` clusters hold at least ``min_seed_events`` touches; a video
-   that never gets there keeps the moment it had the most. Seeds within
+2. Seeds: average-linkage agglomeration from the tightest pair upward to
+   ``join_distance``, never merging across one of the user's cannot-links.
+   It stops the first time ``seeds`` clusters hold at least
+   ``min_seed_events`` touches; a video that never gets there keeps the
+   moment it had the most. Seeds within
    ``join_distance`` of each other then merge: one person can reach the
    seed size twice before the twelfth player does.
 3. Every other must-link component joins its nearest non-conflicting seed
    within ``join_distance`` (average cosine distance to the seed's
-   members), closest components first.
+   members), closest components first. Distances stay measured to the
+   seeds as they were before any joined; only the conflicts grow.
 4. What is left agglomerates on its own up to ``join_distance``; its
    biggest groups fill the players up to ``seeds + extra``. Everything else
    is -1: wrongly splitting one person costs less than merging two.
@@ -149,10 +151,15 @@ def player_groups(
     """
     n = len(events)
     labels = [-1] * n
+    if n == 0:
+        return labels
     vectors = np.asarray(vectors, dtype=float).reshape(n, -1)
-    valid = [i for i in range(n) if np.isfinite(vectors[i]).all()]
+    valid = [i for i in range(n) if np.isfinite(vectors[i]).all() and np.linalg.norm(vectors[i]) > 0]
     if not valid:
         return labels
+    # Shipped rows are float16, a hair off unit length: the parameters were
+    # measured on unit vectors, so every row is renormalized here.
+    vectors = vectors / np.linalg.norm(np.nan_to_num(vectors), axis=1, keepdims=True).clip(1e-12)
     dist = np.clip(1.0 - vectors @ np.nan_to_num(vectors).T, 0.0, 2.0)
     components = _components(valid, must)
     clash = _unit_clash(n, cannot)
@@ -163,7 +170,10 @@ def player_groups(
 
     clusters = _Clusters(components, dist, events, clash)
     best = big(clusters)
-    while len(best) < params.seeds and (pair := clusters.closest()) is not None:
+    # Never past join_distance: a short video that cannot reach ``seeds``
+    # would otherwise pair strangers into seeds just to have more of them.
+    while (len(best) < params.seeds and (pair := clusters.closest()) is not None
+           and pair[2] <= params.join_distance):
         clusters.merge(pair[0], pair[1])
         now = big(clusters)
         if len(now) > len(best):

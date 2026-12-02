@@ -22,7 +22,8 @@ DIM = 8
 
 
 def _vectors(case) -> np.ndarray:
-    return np.array([row if row is not None else [np.nan] * DIM for row in case["vectors"]], dtype=float)
+    rows = [row if row is not None else [np.nan] * DIM for row in case["vectors"]]
+    return np.array(rows, dtype=float).reshape(len(rows), DIM)
 
 
 def _run(case, params: GroupParams) -> list[int]:
@@ -75,6 +76,22 @@ def _cases():
     yield case("ties break by index", np.vstack([v, v]), e * 2)
     v, e = _people([(5, 2)] * 4, seed=8)
     yield case("a small video gives fewer groups", v, e, must=[(0, 6)])
+    yield case("no units", np.empty((0, DIM)), [])
+    v, e = _people([(6, 3)] * 12 + [(2, 1)] * 3, seed=9, noise=0.004)
+    scales = np.random.default_rng(10).uniform(0.5, 2.0, size=(len(v), 1))
+    yield case("rows off unit length are renormalized", v * scales, e)
+    v, e = _people([(3, 4)] * 6, seed=11)
+    rng = np.random.default_rng(12)
+    for _ in range(5):
+        centre = rng.normal(size=DIM)
+        centre /= np.linalg.norm(centre)
+        for _ in range(2):
+            x = centre + rng.normal(scale=0.15, size=DIM)
+            v = np.vstack([v, x / np.linalg.norm(x)])
+            e.append(4)
+    yield case("a short clip never pairs strangers into seeds", v, e)
+    v, e = _people([(6, 3)] * 14, seed=13, noise=0.04)
+    yield case("appearances near the join distance", v, e)
 
 
 def _write():
@@ -84,7 +101,7 @@ def _write():
         cases.append(case)
     FIXTURE.write_text(json.dumps({"params": asdict(PLAYER_GROUP_PARAMS), "cases": cases},
                                   ensure_ascii=False) + "\n")
-    print(FIXTURE, [max(c["labels"]) + 1 for c in cases])
+    print(FIXTURE, [max(c["labels"], default=-1) + 1 for c in cases])
 
 
 if __name__ == "__main__":
