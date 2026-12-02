@@ -11,6 +11,7 @@ import {
   lossReasonLabel,
   OPPOSITE,
   playerSoftColor,
+  playerTitle,
   rallyTime,
   SIDE,
   tagColor,
@@ -64,7 +65,7 @@ export function PlayerChip({ player }: { player: Player }) {
       className="truncate rounded-md px-2 py-0.5 text-[11px] font-semibold text-black"
       style={{ background: playerSoftColor(player) }}
     >
-      #{player.number} {player.name}
+      {playerTitle(player)}
     </span>
   );
 }
@@ -195,7 +196,7 @@ export function ScoreCard({
 }) {
   const losing = clip.winner ? OPPOSITE[clip.winner] : null;
   const last = [...clip.touches].reverse().find((t) => t.kind !== 'score');
-  const who = clip.player ? `#${clip.player.number} ${clip.player.name}` : '未配對';
+  const who = clip.player ? playerTitle(clip.player) : '未配對';
   return (
     <Row selected={selected} emphasis={!!losing && !!clip.loss_reason} onClick={onClick}>
       <div className="flex items-baseline gap-1.5">

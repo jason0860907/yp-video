@@ -20,7 +20,7 @@ from yp_video.web.action_annotations import annotation_path
 from yp_video.web.annotation_lock import annotation_write_lock
 
 from .models import Bundle, Event, Rally
-from .projection import Clip, clip_key, player_numbers, project
+from .projection import Clip, clip_key, player_ids, project
 
 REVIEW_DIR = VIDEOS_DIR / "app-feedback"
 _lock = RLock()
@@ -293,16 +293,16 @@ def candidates(bundle: Bundle) -> list[Candidate]:
     if pi:
         events = {e.id: e for e in bundle.result.action_events}
         # The person group the identification put each touch in, when the
-        # mapping still belongs to that run: what the user's number replaced.
+        # mapping still belongs to that run: what the user's player replaced.
         identification = bundle.identification
         group = (
             {e: u.key for u in identification.units for e in u.events}
             if identification and pi.result_id == identification.job_id
             else {}
         )
-        numbers = player_numbers(bundle)
-        # A null override is the user's "nobody" mark: an edit with no number.
-        for event_id in sorted(numbers.keys() | pi.event_overrides.keys()):
+        players = player_ids(bundle)
+        # A null override is the user's "nobody" mark: an edit with no player.
+        for event_id in sorted(players.keys() | pi.event_overrides.keys()):
             event = events.get(event_id)
             rally = event and next(
                 (r for r in bundle.result.rallies if r.start <= event.time <= r.end), None
@@ -314,9 +314,9 @@ def candidates(bundle: Bundle) -> list[Candidate]:
                     "scope": "player",
                     "value": {
                         "event_id": event_id,
-                        "number": numbers.get(event_id),
+                        "player": players.get(event_id),
                         "unit": unit,
-                        "unit_number": pi.unit_roster.get(unit)
+                        "unit_player": pi.unit_roster.get(unit)
                         if unit and unit not in pi.removed_units
                         else None,
                         "override": event_id in pi.event_overrides,

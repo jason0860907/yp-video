@@ -7,7 +7,7 @@
  *  axis (attack bands). */
 
 import { useRef, useState, type ReactNode } from 'react';
-import { APP, displayName, kindOf } from './appTerms';
+import { APP, playerTitle, kindOf } from './appTerms';
 import type { Touch } from './types';
 
 const SNAP = 8;
@@ -77,7 +77,7 @@ export function TouchScrubber({
                 style={{ color: k.color, top: 6 }}
               >
                 {k.short}
-                {t === nearest && t.player && ` ${short(displayName(t.player))}`}
+                {t === nearest && t.player && ` ${short(playerTitle(t.player))}`}
               </span>
               <span
                 className="absolute h-[11px] w-[11px] -translate-x-1/2 rounded-full border-2"

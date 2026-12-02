@@ -18,7 +18,7 @@ def bundle(sets: dict | None) -> Bundle:
         for i in range(1, 5)
     ]
     corrections = {
-        "schema_version": "7.0", "match_id": MATCH, "updated_at": "t", "roster": [],
+        "schema_version": "8.0", "match_id": MATCH, "updated_at": "t", "roster": [],
         "actions": [], "scores": [], "deleted_rally_indices": [], "rally_winner_overrides": {},
     }
     if sets is not None:

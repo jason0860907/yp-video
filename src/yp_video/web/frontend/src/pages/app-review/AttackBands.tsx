@@ -3,7 +3,7 @@
  *  edge, lit while the playhead is inside; overlapping attacks stack into
  *  another lane. A click seeks to the attack. */
 
-import { displayName, KIND } from './appTerms';
+import { playerTitle, KIND } from './appTerms';
 import type { Attack } from './types';
 
 const LANE = 24;
@@ -61,7 +61,7 @@ export function AttackBands({
               color: playing ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
           >
-            <span className="truncate">{attack.player ? `${title} · ${displayName(attack.player)}` : title}</span>
+            <span className="truncate">{attack.player ? `${title} · ${playerTitle(attack.player)}` : title}</span>
           </button>
         );
       })}

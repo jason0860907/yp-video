@@ -75,8 +75,15 @@ export function hms(seconds: number): string {
   return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** RosterPlayer.displayName: the name, or the jersey while unnamed. */
-export const displayName = (p: Player) => p.name || `#${p.number}`;
+/** RosterPlayer.title: 「#7 王」, 「#7」, 「王」, or 「球員 3」 with neither. */
+export const playerTitle = (p: Player) => {
+  const name = p.name.trim();
+  if (p.jersey != null) return name ? `#${p.jersey} ${name}` : `#${p.jersey}`;
+  return name || `球員 ${p.id}`;
+};
+/** RosterPlayer.glyph: the jersey, else the name's first character, else the id. */
+export const playerGlyph = (p: Player) =>
+  p.jersey != null ? String(p.jersey) : (p.name.trim()[0] ?? String(p.id));
 
 /** SwiftUI's Color(hue:saturation:brightness:) as CSS. */
 function hsb(hue: number, s: number, b: number): string {

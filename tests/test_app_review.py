@@ -17,7 +17,7 @@ def correction(key, **values):
 
 def bundle(events=(), rallies=((1, 9, 20),), **changes):
     corr = {
-        "schema_version": "7.0",
+        "schema_version": "8.0",
         "match_id": "match",
         "updated_at": "now",
         "roster": [],
@@ -145,7 +145,7 @@ def test_player_run_scope_override_and_removed_units():
         [("set", 12), ("spike", 13), ("receive", 14)],
         corrections={
             "roster": [
-                {"number": n, "name": str(n), "position": "", "hue": 0} for n in (7, 8)
+                {"id": n, "jersey": n, "name": str(n), "position": "", "hue": 0} for n in (7, 8)
             ],
             "player_identification": {
                 "result_id": "identify",
@@ -168,7 +168,7 @@ def test_player_run_scope_override_and_removed_units():
 
     def numbers():
         return [
-            a["player"]["number"] if a["player"] else None
+            a["player"]["id"] if a["player"] else None
             for a in project(b)["actions"]
         ]
 
@@ -230,10 +230,10 @@ def test_player_candidates_show_the_group_number_they_replace():
         if c["scope"] == "player"
     }
     assert players == {
-        "f360": {"event_id": "f360", "number": 7, "unit": "a", "unit_number": 7, "override": False},
-        "f390": {"event_id": "f390", "number": 8, "unit": "a", "unit_number": 7, "override": True},
+        "f360": {"event_id": "f360", "player": 7, "unit": "a", "unit_player": 7, "override": False},
+        "f390": {"event_id": "f390", "player": 8, "unit": "a", "unit_player": 7, "override": True},
         # Cleared by the user: still an edit, on a removed group.
-        "f420": {"event_id": "f420", "number": None, "unit": "b", "unit_number": None, "override": True},
+        "f420": {"event_id": "f420", "player": None, "unit": "b", "unit_player": None, "override": True},
     }
 
 
@@ -241,14 +241,14 @@ def test_filed_match_names_players_from_its_folder_roster():
     b = bundle(
         [("spike", 13)],
         corrections={
-            "roster": [{"number": 7, "name": "stale", "position": "", "hue": 0}],
+            "roster": [{"id": 7, "jersey": 7, "name": "stale", "position": "", "hue": 0}],
             "player_identification": {
                 "unit_roster": {},
                 "removed_units": [],
                 "event_overrides": {"f390": 7},
             },
         },
-        folder_roster=[{"number": 7, "name": "Folder", "position": "", "hue": 0}],
+        folder_roster=[{"id": 7, "jersey": 7, "name": "Folder", "position": "", "hue": 0}],
     )
     assert project(b)["actions"][0]["player"]["name"] == "Folder"
     assert [p["name"] for p in project(b)["roster"]] == ["Folder"]
@@ -780,7 +780,7 @@ def test_summary_stats_follow_team_sides_and_round_half_up():
         corrections={
             "rally_winner_overrides": {1: "near", 2: "far", 3: "far"},
             "team_sides": {"start": "near", "switches": [3]},
-            "roster": [{"number": 7, "name": "王", "position": "", "hue": 0}],
+            "roster": [{"id": 7, "jersey": 7, "name": "王", "position": "", "hue": 0}],
             "player_identification": {
                 "result_id": None,
                 "unit_roster": {},
@@ -804,7 +804,33 @@ def test_summary_stats_follow_team_sides_and_round_half_up():
         {"side": "them", "total": 2, "reasons": [{"reason": "serve_error", "count": 2, "percent": 100}]},
     ]
     [line] = stats["players"]
-    assert line["player"]["number"] == 7
+    assert line["player"]["id"] == 7
     assert line["touches"]["serve"] == 2
     assert stats["rally_count"] == 3 and stats["in_rally_seconds"] == 10
     assert [half_up(x) for x in (12.5, 33.5, 66.49)] == [13, 34, 66]
+
+
+def test_unnumbered_player_is_named_by_id():
+    # No jersey and no name: the App titles them 球員 3, so the touch still
+    # names player 3 and the roster entry carries no jersey.
+    b = bundle(
+        [("spike", 13)],
+        corrections={
+            "player_identification": {
+                "unit_roster": {},
+                "removed_units": [],
+                "event_overrides": {"f390": 3},
+            },
+        },
+        folder_roster=[{"id": 3, "jersey": None, "name": "", "position": "", "hue": 0}],
+    )
+    player = project(b)["actions"][0]["player"]
+    assert (player["id"], player["jersey"], player["name"]) == (3, None, "")
+
+
+def test_roster_rejects_a_jersey_worn_twice():
+    with pytest.raises(ValueError):
+        bundle([], folder_roster=[
+            {"id": 1, "jersey": 7, "name": "a", "position": "", "hue": 0},
+            {"id": 2, "jersey": 7, "name": "b", "position": "", "hue": 0},
+        ])

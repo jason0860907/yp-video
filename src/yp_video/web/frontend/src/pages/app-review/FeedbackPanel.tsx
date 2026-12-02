@@ -71,10 +71,10 @@ function title(c: Candidate): string {
   // A player candidate's span is the touch ± 1 s.
   if (c.scope === 'player') {
     const touch = `Touch${c.clip ? ` ${preciseTime(c.clip.end - 1)}` : ''}`;
-    const player = (n: unknown) => (n != null ? `#${n as number}` : 'no player');
+    const player = (n: unknown) => (n != null ? `player ${n as number}` : 'no player');
     const group = v.unit != null ? `group ${v.unit as string}` : 'no group';
-    if (!v.override) return `${touch}: ${group} → ${player(v.number)}`;
-    return `${touch}: ${v.unit_number != null ? player(v.unit_number) : group} → ${player(v.number)} (override)`;
+    if (!v.override) return `${touch}: ${group} → ${player(v.player)}`;
+    return `${touch}: ${v.unit_player != null ? player(v.unit_player) : group} → ${player(v.player)} (override)`;
   }
   if (c.scope === 'identification') {
     const named = Object.keys(v.unit_roster as Record<string, number>).length;

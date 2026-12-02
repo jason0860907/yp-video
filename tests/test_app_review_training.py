@@ -27,7 +27,7 @@ def make_bundle(corrections=None):
         {"index": 2, "set": 1, "start": 30.0, "end": 40.0, "winner": "far"},
     ]
     corr = {
-        "schema_version": "7.0", "match_id": "m1", "updated_at": "now", "roster": [],
+        "schema_version": "8.0", "match_id": "m1", "updated_at": "now", "roster": [],
         "actions": [], "scores": [], "deleted_rally_indices": [], "rally_winner_overrides": {},
         **(corrections or {}),
     }

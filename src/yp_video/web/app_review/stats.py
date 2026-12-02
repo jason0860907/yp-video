@@ -27,11 +27,11 @@ MINIMUM_SAMPLE = 4
 class Player(TypedDict):
     """A roster entry (``models.Roster``) as clips and stats name it."""
 
-    number: int
+    id: int
+    jersey: int | None
     name: str
     position: str
     hue: int
-    player_id: str | None
 
 
 class TeamScore(TypedDict):
@@ -124,7 +124,7 @@ def summary(
 
     def line(player: dict) -> dict:
         return players.setdefault(
-            player["number"],
+            player["id"],
             {"player": player, "touches": dict.fromkeys(KINDS, 0), "deciding": 0},
         )
 
@@ -150,7 +150,7 @@ def summary(
     has_teams = any(p["losing_team"] for p in points)
 
     ranked = sorted(
-        players.values(), key=lambda p: (-sum(p["touches"].values()), p["player"]["number"])
+        players.values(), key=lambda p: (-sum(p["touches"].values()), p["player"]["id"])
     )
 
     # 得分走勢: both sides of every axis a point went to, ordered by title.

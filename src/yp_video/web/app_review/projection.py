@@ -137,7 +137,8 @@ def clip_key(event: Event) -> str:
     return f"{event.time:.3f}"
 
 
-def player_numbers(bundle: Bundle) -> dict[str, int]:
+def player_ids(bundle: Bundle) -> dict[str, int]:
+    """Action event id → the roster player id the App credits it to."""
     correction = bundle.corrections
     if not correction or not correction.player_identification:
         return {}
@@ -149,7 +150,7 @@ def player_numbers(bundle: Bundle) -> dict[str, int]:
             if unit.key not in pi.removed_units and unit.key in pi.unit_roster:
                 players.update(dict.fromkeys(unit.events, pi.unit_roster[unit.key]))
     players.update(pi.event_overrides)
-    return {event: number for event, number in players.items() if number is not None}
+    return {event: player for event, player in players.items() if player is not None}
 
 
 @dataclass(frozen=True)
@@ -445,8 +446,8 @@ def project(
     def winner(rally: Rally | None):
         return rally and (overrides.get(rally.index) or rally.winner)
 
-    roster = {r.number: r.model_dump() for r in bundle.roster} if corrected else {}
-    players = player_numbers(bundle) if corrected else {}
+    roster = {r.id: r.model_dump() for r in bundle.roster} if corrected else {}
+    players = player_ids(bundle) if corrected else {}
     annotations = (
         {c.key: c for c in correction.actions + correction.scores} if correction else {}
     )
@@ -460,8 +461,8 @@ def project(
     by_rally, totals = court_scores(rallies, winner)
 
     def player(e: Event):
-        number = players.get(e.id)
-        return roster.get(number) if number is not None else None
+        player_id = players.get(e.id)
+        return roster.get(player_id) if player_id is not None else None
 
     def touch(e: Event) -> Touch:
         return {

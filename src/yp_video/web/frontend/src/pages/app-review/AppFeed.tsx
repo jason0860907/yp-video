@@ -10,7 +10,7 @@ import { cn } from '@/lib/cn';
 import { Badge } from '@/components/ui/Badge';
 import { AppSegmented } from './AppSegmented';
 import { ActionCard, CourtScoreText, RallyCard, ScoreCard } from './AppRows';
-import { APP, displayName, FRAMING, hms, KIND, KINDS, kindOf, lossReasonLabel, OPPOSITE, playerColor, SIDE } from './appTerms';
+import { APP, playerTitle, FRAMING, hms, KIND, KINDS, kindOf, lossReasonLabel, OPPOSITE, playerColor, playerGlyph, SIDE } from './appTerms';
 import type { Candidate, Clip, Preview, Scope, Tag, WindowMode } from './types';
 
 const SCOPES: { key: Scope; label: string }[] = [
@@ -65,7 +65,7 @@ export function AppFeed({
       const list = preview.rallies.filter(
         (r) =>
           (player == null && kind == null) ||
-          r.touches.some((t) => (kind == null || t.kind === kind) && (player == null || t.player?.number === player)),
+          r.touches.some((t) => (kind == null || t.kind === kind) && (player == null || t.player?.id === player)),
       );
       return filter.byScore
         ? [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
@@ -74,7 +74,7 @@ export function AppFeed({
     return preview[scope].filter(
       (c) =>
         (!filter.inRally || c.rally_index != null) &&
-        (player == null || c.player?.number === player) &&
+        (player == null || c.player?.id === player) &&
         (kind == null || (scope === 'actions' ? c.kind === kind : c.touches.some((t) => t.kind === kind))),
     );
   }, [preview, scope, filter]);
@@ -161,13 +161,13 @@ export function AppFeed({
                 </Chip>
                 {preview.roster.map((p) => (
                   <Chip
-                    key={p.number}
-                    selected={filter.player === p.number}
+                    key={p.id}
+                    selected={filter.player === p.id}
                     dot={playerColor(p)}
-                    glyph={String(p.number)}
-                    onClick={() => setFilter({ ...filter, player: filter.player === p.number ? null : p.number })}
+                    glyph={playerGlyph(p)}
+                    onClick={() => setFilter({ ...filter, player: filter.player === p.id ? null : p.id })}
                   >
-                    {displayName(p)}
+                    {playerTitle(p)}
                   </Chip>
                 ))}
               </Axis>

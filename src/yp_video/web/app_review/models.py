@@ -90,11 +90,23 @@ class Result(Artifact):
 
 
 class Roster(Artifact):
-    number: int
+    """One person on a roster: ``id`` is the identity every pairing names;
+    the jersey is optional and only what is printed on the shirt."""
+
+    id: int = Field(ge=1)
+    jersey: int | None = Field(default=None, ge=0, le=999)
     name: str
     position: str
     hue: int
-    player_id: str | None = None
+
+
+def check_roster(roster: list[Roster]) -> None:
+    """Ids are unique, and so are the jerseys that are set."""
+    if len({r.id for r in roster}) != len(roster):
+        raise ValueError("Duplicate roster ids")
+    jerseys = [r.jersey for r in roster if r.jersey is not None]
+    if len(set(jerseys)) != len(jerseys):
+        raise ValueError("Duplicate roster jerseys")
 
 
 class ClipCorrection(Artifact):
@@ -127,7 +139,7 @@ class IdentificationCorrection(Artifact):
     removed_units: list[str]
 
 
-CORRECTIONS_VERSION = "7.0"
+CORRECTIONS_VERSION = "8.0"
 
 
 class TeamSides(Artifact):
@@ -146,7 +158,7 @@ class MatchSets(Artifact):
 
 
 class Corrections(Artifact):
-    schema_version: Literal["7.0"]
+    schema_version: Literal["8.0"]
     match_id: str
     updated_at: str
     roster: list[Roster]
@@ -164,8 +176,7 @@ class Corrections(Artifact):
         for values in (self.actions, self.scores):
             if len({c.key for c in values}) != len(values):
                 raise ValueError("Duplicate correction keys")
-        if len({r.number for r in self.roster}) != len(self.roster):
-            raise ValueError("Duplicate roster numbers")
+        check_roster(self.roster)
         return self
 
 
@@ -198,7 +209,7 @@ class Bundle(StrictModel):
     # The current per-match rows from the library /sync response. These own
     # App UUIDs and freely trimmed rally bounds, which corrections omits.
     library_rallies: list[LibraryRally] | None = None
-    # A filed match's jerseys resolve against its folder's shared roster; only
+    # A filed match's players resolve against its folder's shared roster; only
     # a loose match's corrections carry the roster it uses. None = loose.
     folder_roster: list[Roster] | None = None
 
@@ -215,6 +226,8 @@ class Bundle(StrictModel):
 
     @model_validator(mode="after")
     def same_match(self):
+        if self.folder_roster is not None:
+            check_roster(self.folder_roster)
         if (
             self.corrections
             and self.corrections.match_id.lower() != self.result.match_id.lower()

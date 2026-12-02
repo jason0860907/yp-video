@@ -3964,16 +3964,16 @@ export interface components {
          * @description A roster entry (``models.Roster``) as clips and stats name it.
          */
         Player: {
-            /** Number */
-            number: number;
+            /** Id */
+            id: number;
+            /** Jersey */
+            jersey: number | null;
             /** Name */
             name: string;
             /** Position */
             position: string;
             /** Hue */
             hue: number;
-            /** Player Id */
-            player_id: string | null;
         };
         /** PlayerLine */
         PlayerLine: {

@@ -6,7 +6,7 @@
  *  corrections; it is set in the App. */
 
 import type { ReactNode } from 'react';
-import { APP, displayName, hms, KIND, KINDS, lossReasonLabel, playerColor, SIDE } from './appTerms';
+import { APP, playerTitle, hms, KIND, KINDS, lossReasonLabel, playerColor, playerGlyph, SIDE } from './appTerms';
 import type { LibraryMatch, Preview, Stats } from './types';
 
 /** Swift Charts' default series colours (dark mode), in series order. */
@@ -214,8 +214,8 @@ function PlayerTouches({ stats }: { stats: Stats }) {
       <BarGrid max={Math.max(...stats.players.map(total))}>
         {(scale) =>
           stats.players.map((p) => (
-            <div key={p.player.number}>
-              <p className="mb-0.5 truncate text-[10px] text-text-secondary">{displayName(p.player)}</p>
+            <div key={p.player.id}>
+              <p className="mb-0.5 truncate text-[10px] text-text-secondary">{playerTitle(p.player)}</p>
               <div className="flex h-4">
                 {kinds.map((k) => (
                   <div key={k} style={{ width: scale(p.touches[k] ?? 0), background: KIND[k].color }} title={`${KIND[k].long} ${p.touches[k] ?? 0}`} />
@@ -280,16 +280,16 @@ function PlayerTable({ stats }: { stats: Stats }) {
         </thead>
         <tbody>
           {stats.players.map((p) => (
-            <tr key={p.player.number} className="border-t border-border hover:bg-ink/[0.04]">
+            <tr key={p.player.id} className="border-t border-border hover:bg-ink/[0.04]">
               <td className="px-2 py-1.5">
                 <span className="inline-flex items-center gap-2 text-text-primary">
                   <span
                     className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-white"
                     style={{ background: playerColor(p.player) }}
                   >
-                    {p.player.number}
+                    {playerGlyph(p.player)}
                   </span>
-                  {displayName(p.player)}
+                  {playerTitle(p.player)}
                 </span>
               </td>
               <td className="px-2 py-1.5 text-center font-semibold tabular-nums text-text-primary">

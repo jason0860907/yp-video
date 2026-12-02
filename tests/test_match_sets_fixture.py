@@ -23,7 +23,7 @@ def test_rule_matches_fixture():
 
 def corrections(**extra):
     return Corrections.model_validate({
-        "schema_version": "7.0", "match_id": "m", "updated_at": "t", "roster": [],
+        "schema_version": "8.0", "match_id": "m", "updated_at": "t", "roster": [],
         "actions": [], "scores": [], "deleted_rally_indices": [], "rally_winner_overrides": {},
         **extra,
     })
