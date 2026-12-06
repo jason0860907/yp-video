@@ -228,9 +228,12 @@ class ReidSlider(TypedDict):
 # /reid/options. Cosine-distance scales differ per variant (the tracklet
 # window's mean sits well below a single crop's).
 #
-# Calibrated by the ReID Train page (reid/evaluate.py) against 547 labeled
-# crops over 24 identities: it sweeps the cutoff, clusters at each stop, and
-# takes the peak adjusted Rand index against the human labels. `default` is
+# Calibrated with reid/evaluate.py's pooled fit (the ReID Train page's)
+# against the six ReID-labeled sideline cuts (4,065 same-player pairs, 60
+# identities; 2026-12-06, Worktrees_TingGa/work/reid-thresholds-20261206 —
+# the same fit on the old package reproduced its old win30 slider exactly):
+# it sweeps the cutoff, clusters at each stop, and takes the peak adjusted
+# Rand index against the human labels. `default` is
 # that peak, `min`/`max` bound the band that still clusters usefully. Note the
 # peak sits on the OVER-SPLIT side by design — merging two groups of one
 # player is a drag, a group holding two players has to be spotted first.
@@ -238,13 +241,12 @@ class ReidSlider(TypedDict):
 # Re-run the page after labeling more videos; these are a two-session fit —
 # and recalibrate after every new fine-tune, distance scales move.
 EMBEDDER_THRESHOLDS: dict[str, ReidSlider] = {
-    "clip-reident-masked": {"min": 0.019, "max": 0.043, "default": 0.034, "step": 0.001},
-    # Tracklet-window mean (extraction/windows.py) over McByte++ tracks:
-    # averaging tightens same-player distances, so its scale sits well below
-    # the single masked crop's. Fit 2026-10-02 on 913 events / 64 identities
-    # (6 sideline videos); ARI peaks at 0.017 then drops steeply, so the
-    # default takes the over-split side of the peak.
-    "clip-reident-masked-win30": {"min": 0.005, "max": 0.027, "default": 0.016, "step": 0.001},
+    # One masked crop per event: ARI .712 at the peak.
+    "clip-reident-masked": {"min": 0.011, "max": 0.063, "default": 0.039, "step": 0.002},
+    # Tracklet-window mean (extraction/windows.py): averaging tightens
+    # same-player distances, so its scale sits below the single crop's.
+    # ARI .809 at the peak (the old package's was .686).
+    "clip-reident-masked-win30": {"min": 0.006, "max": 0.051, "default": 0.029, "step": 0.002},
 }
 
 

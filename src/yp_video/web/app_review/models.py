@@ -188,14 +188,15 @@ class Unit(Artifact):
     events: list[str]
 
 
-# The App reads both: 7 carries the unit vectors it groups players from, 6
-# predates them (its appearances and the names given them stay). Drop 6 with
-# the App's once no v6 result is left.
-IDENTIFICATION_VERSIONS = (6, 7)
+# The App reads all three: 8 carries the unit vectors it groups players from
+# (reid-tracklet-ss-20261206); 7's vectors came from the old ReID weights and
+# 6 predates vectors, so the App groups neither (their appearances and the
+# names given them stay). Drop 6 and 7 with the App's once none is left.
+IDENTIFICATION_VERSIONS = (6, 7, 8)
 
 
 class Identification(Artifact):
-    version: Literal[6, 7]
+    version: Literal[6, 7, 8]
     job_id: str
     user_id: str
     match_id: str

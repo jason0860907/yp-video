@@ -25,11 +25,14 @@ from yp_video.contracts.reid import (
 )
 from yp_video.core.checkpoints import checkpoint_ref, is_under, resolve_ref
 
-# The paper release is the stable production baseline. Training runs are
-# candidates until an explicit promotion workflow is introduced; their
-# metrics may come from different datasets/splits and are not comparable
-# enough to choose production weights automatically.
-DEFAULT_CHECKPOINT_PACKAGE = "clip-reident-paper"
+# The production package, promoted by hand: training runs are candidates
+# whose metrics may come from different datasets/splits, not comparable
+# enough to choose production weights automatically. 2026-12-06: the paper
+# release fine-tuned on 359 sideline videos' tracklet pairs
+# (Worktrees_TingGa/work/reid-res-20261203) — grouping F0.5 .667 → .743.
+# Every distance cut (EMBEDDER_THRESHOLDS, PLAYER_GROUP_PARAMS, the App's
+# grouping and quiz caps) is calibrated to this package; change them with it.
+DEFAULT_CHECKPOINT_PACKAGE = "reid-tracklet-ss-20261206"
 
 
 def read_manifest(package: Path) -> dict:

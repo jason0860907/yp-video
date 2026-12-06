@@ -932,7 +932,7 @@ class ReidCheckpointPolicyTests(unittest.TestCase):
                 default = checkpoints.default_checkpoint()
 
         self.assertEqual(default, official.resolve())
-        self.assertEqual(rows[0]["run_name"], "clip-reident-paper")
+        self.assertEqual(rows[0]["run_name"], checkpoints.DEFAULT_CHECKPOINT_PACKAGE)
         self.assertTrue(rows[0]["active"])
         self.assertFalse(rows[1]["active"])
 

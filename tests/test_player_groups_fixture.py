@@ -90,7 +90,9 @@ def _cases():
             v = np.vstack([v, x / np.linalg.norm(x)])
             e.append(4)
     yield case("a short clip never pairs strangers into seeds", v, e)
-    v, e = _people([(6, 3)] * 14, seed=13, noise=0.04)
+    # Noise sized so a pair's expected distance (noise² × DIM) sits at the
+    # join distance.
+    v, e = _people([(6, 3)] * 14, seed=13, noise=0.055)
     yield case("appearances near the join distance", v, e)
 
 
