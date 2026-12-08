@@ -19,7 +19,7 @@ from yp_video.action import rules
 from yp_video.contracts.action import ACTOR_LABELS, END_LABELS, ActionLabel
 
 from .models import Bundle, Event, Rally, Side, Window
-from .sets import assign
+from yp_video.action.sets import assign
 from .stats import Player, Stats, summary
 
 PAD = 1.0

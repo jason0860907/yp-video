@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from yp_video.web.app_review.models import Corrections
-from yp_video.web.app_review.sets import assign
+from yp_video.action.sets import assign
 
 FIXTURE = Path(__file__).resolve().parents[2] / "VolleyIQ/VolleyIQTests/Fixtures/match_sets.json"
 
