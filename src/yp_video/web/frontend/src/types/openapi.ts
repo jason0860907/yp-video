@@ -2688,6 +2688,10 @@ export interface components {
             court_score: components["schemas"]["CourtScore"] | null;
             /** Deciding Effect */
             deciding_effect: ("won" | "lost") | null;
+            /** Stat */
+            stat: string | null;
+            /** Losing Stat */
+            losing_stat: string | null;
             /** Tag Ids */
             tag_ids: string[];
             /** Touches */
@@ -3988,6 +3992,10 @@ export interface components {
             won: number;
             /** Lost */
             lost: number;
+            /** Stats */
+            stats: {
+                [key: string]: number;
+            };
         };
         /** PlaylistInfo */
         PlaylistInfo: {
@@ -5018,6 +5026,10 @@ export interface components {
             players: components["schemas"]["PlayerLine"][];
             /** Losses */
             losses: components["schemas"]["Losses"][];
+            /** Opponent Errors */
+            opponent_errors: {
+                [key: string]: number;
+            };
         };
         /** StatusCounts */
         StatusCounts: {

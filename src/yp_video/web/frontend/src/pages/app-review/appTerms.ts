@@ -49,6 +49,17 @@ export const WINNER: Record<string, string> = {
  *  did to the point; 決定分 when nothing judged it. */
 export const decidingLabel = (effect: 'won' | 'lost' | null | undefined) =>
   effect === 'won' ? '決定得分' : effect === 'lost' ? '決定失分' : '決定分';
+/** The stat sheet's blocks and columns (StatCategory / TouchStat), in the
+ *  App's order; attack.in has no column. */
+export const STAT_SHEET: { category: string; title: string; columns: [string, string][] }[] = [
+  { category: 'serve', title: '發球', columns: [['serve.ace', '得分'], ['serve.in', '發過'], ['serve.error', '失誤']] },
+  { category: 'receive', title: '接發', columns: [['receive.attack', '成功'], ['receive.no_attack', '無攻'], ['receive.lost', '失分']] },
+  { category: 'attack', title: '攻擊', columns: [['attack.kill', '得分'], ['attack.error', '失誤'], ['attack.blocked', '貼底']] },
+  { category: 'block', title: '攔網', columns: [['block.kill', '得分'], ['block.touch', '觸球'], ['block.lost', '失分']] },
+  { category: 'dig', title: '接扣', columns: [['dig.attack', '成功'], ['dig.no_attack', '失誤'], ['dig.lost', '失分']] },
+  { category: 'free', title: '接嗆司', columns: [['free.attack', '成功'], ['free.no_attack', '無攻'], ['free.lost', '失分']] },
+  { category: 'set', title: '舉球', columns: [['set.good', '好球'], ['set.bad', '壞球'], ['set.lost', '失分']] },
+];
 export const OPPOSITE: Record<string, string> = { left: 'right', right: 'left', near: 'far', far: 'near' };
 
 const LOSS_REASON: Record<string, string> = {

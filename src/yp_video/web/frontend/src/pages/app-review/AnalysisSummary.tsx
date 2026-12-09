@@ -6,7 +6,7 @@
  *  corrections; it is set in the App. */
 
 import type { ReactNode } from 'react';
-import { APP, playerTitle, hms, KIND, KINDS, lossReasonLabel, playerColor, playerGlyph, SIDE } from './appTerms';
+import { APP, playerTitle, hms, KIND, KINDS, lossReasonLabel, playerColor, playerGlyph, SIDE, STAT_SHEET } from './appTerms';
 import type { LibraryMatch, Preview, Stats } from './types';
 
 /** Swift Charts' default series colours (dark mode), in series order. */
@@ -99,8 +99,13 @@ export function AnalysisSummary({ match, preview }: { match: LibraryMatch; previ
             <p className="text-sm text-text-primary">還沒有球員數據</p>
             <p>完成球員配對後，這裡會顯示每位球員的觸球與進攻參與。</p>
           </div>
+        ) : stats.players.some((p) => Object.keys(p.stats).length > 0) ? (
+          <StatSheet stats={stats} />
         ) : (
-          <PlayerTable stats={stats} />
+          <>
+            <PlayerTable stats={stats} />
+            <p className="mt-2 text-xs text-text-secondary">確認球場後才有完整數據</p>
+          </>
         )}
       </Panel>
     </div>
@@ -262,6 +267,78 @@ function Losses({ stats, series }: { stats: Stats; series: Map<string, string> }
   );
 }
 
+function PlayerCell({ player }: { player: Stats['players'][number]['player'] }) {
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-text-primary">
+      <span
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-white"
+        style={{ background: playerColor(player) }}
+      >
+        {playerGlyph(player)}
+      </span>
+      {playerTitle(player)}
+    </span>
+  );
+}
+
+/** The App's StatSheetView: touches by category and outcome, a dash for
+ *  none, then 對方失誤 by category once teams are set. */
+function StatSheet({ stats }: { stats: Stats }) {
+  const count = (n: number) => (n > 0 ? n : <span className="text-text-muted">–</span>);
+  const groupLine = 'border-l border-border';
+  return (
+    <div className="overflow-x-auto rounded-xl bg-ink/[0.04] px-2 py-1">
+      <table className="w-full text-[12.5px]">
+        <thead>
+          <tr className="text-[11px] font-semibold" style={{ color: APP.primary }}>
+            <th rowSpan={2} className="sticky left-0 bg-surface-100 px-2 py-2 text-left align-bottom font-semibold">球員</th>
+            {STAT_SHEET.map((c) => (
+              <th key={c.category} colSpan={c.columns.length} className={`px-2 pt-2 text-center font-semibold ${groupLine}`}>
+                {c.title}
+              </th>
+            ))}
+          </tr>
+          <tr className="text-[11px] text-text-secondary">
+            {STAT_SHEET.flatMap((c) =>
+              c.columns.map(([code, title], i) => (
+                <th key={code} className={`px-2 pb-2 text-center font-normal ${i === 0 ? groupLine : ''}`}>
+                  {title}
+                </th>
+              )),
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {stats.players.map((p) => (
+            <tr key={p.player.id} className="border-t border-border hover:bg-ink/[0.04]">
+              <td className="sticky left-0 bg-surface-100 px-2 py-1.5">
+                <PlayerCell player={p.player} />
+              </td>
+              {STAT_SHEET.flatMap((c) =>
+                c.columns.map(([code], i) => (
+                  <td key={code} className={`px-2 py-1.5 text-center tabular-nums text-text-primary ${i === 0 ? groupLine : ''}`}>
+                    {count(p.stats[code] ?? 0)}
+                  </td>
+                )),
+              )}
+            </tr>
+          ))}
+          {stats.has_teams && (
+            <tr className="border-t-2 border-border">
+              <td className="sticky left-0 bg-surface-100 px-2 py-1.5 text-text-secondary">對方失誤</td>
+              {STAT_SHEET.map((c) => (
+                <td key={c.category} colSpan={c.columns.length} className={`px-2 py-1.5 text-center tabular-nums text-text-primary ${groupLine}`}>
+                  {count(stats.opponent_errors[c.category] ?? 0)}
+                </td>
+              ))}
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function PlayerTable({ stats }: { stats: Stats }) {
   return (
     <div className="overflow-x-auto rounded-xl bg-ink/[0.04] px-2 py-1">
@@ -275,23 +352,13 @@ function PlayerTable({ stats }: { stats: Stats }) {
                 {KIND[k].short}
               </th>
             ))}
-            <th className="px-2 py-2 text-center font-semibold">決定得分</th>
-            <th className="px-2 py-2 text-center font-semibold">決定失分</th>
           </tr>
         </thead>
         <tbody>
           {stats.players.map((p) => (
             <tr key={p.player.id} className="border-t border-border hover:bg-ink/[0.04]">
               <td className="px-2 py-1.5">
-                <span className="inline-flex items-center gap-2 text-text-primary">
-                  <span
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                    style={{ background: playerColor(p.player) }}
-                  >
-                    {playerGlyph(p.player)}
-                  </span>
-                  {playerTitle(p.player)}
-                </span>
+                <PlayerCell player={p.player} />
               </td>
               <td className="px-2 py-1.5 text-center font-semibold tabular-nums text-text-primary">
                 {KINDS.reduce((n, k) => n + (p.touches[k] ?? 0), 0)}
@@ -301,8 +368,6 @@ function PlayerTable({ stats }: { stats: Stats }) {
                   {p.touches[k] ?? 0}
                 </td>
               ))}
-              <td className="px-2 py-1.5 text-center tabular-nums text-text-primary">{p.won}</td>
-              <td className="px-2 py-1.5 text-center tabular-nums text-text-primary">{p.lost}</td>
             </tr>
           ))}
         </tbody>

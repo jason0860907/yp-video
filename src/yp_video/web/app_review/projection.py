@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
 
 from yp_video.action import rules
+from yp_video.action.sets import assign
 from yp_video.contracts.action import ACTOR_LABELS, END_LABELS, ActionLabel
 
 from .models import Bundle, Deciding, Event, Rally, RulePoint, Side, Window
-from yp_video.action.sets import assign
-from .stats import Player, Stats, summary
+from .stats import TOUCH_STATS, Player, Stats, summary
 
 PAD = 1.0
 # Lead-in before a chain's first touch, short so a play opens on its own
@@ -82,6 +82,11 @@ class Clip(TypedDict):
     #: Scores only: whether the deciding touch (``event_id``) won or lost the
     #: point, as the loss rule judged it; None when nothing did.
     deciding_effect: Literal["won", "lost"] | None
+    #: Actions only: the touch's stat-sheet line (``TouchStat``), None
+    #: without a rule result that holds.
+    stat: str | None
+    #: Scores only: the stat-sheet line of the touch that lost the point.
+    losing_stat: str | None
     tag_ids: list[str]
     touches: list[Touch]
     #: Actions only: the number among clips of the same kind (扣球 #3).
@@ -506,6 +511,15 @@ def project(
     removed_scores = (
         {c.key for c in correction.scores if c.removed} if correction else set()
     )
+    # Event id -> its stat-sheet line, over the rallies the rule holds for;
+    # a line this port does not know is not counted, as in the App.
+    touch_stats = {
+        s.event_id: s.stat
+        for r in rallies
+        if (point := ruling(r))
+        for s in point.stats
+        if s.stat in TOUCH_STATS
+    }
     index = TouchIndex(
         bundle.result.action_events,
         rallies,
@@ -560,6 +574,10 @@ def project(
             "winner": winner(rally) if score else None,
             "court_score": by_rally.get(rally.index) if score and rally else None,
             "deciding_effect": context.deciding_effect if score else None,
+            "stat": None if score else touch_stats.get(context.markable.id),
+            "losing_stat": touch_stats.get(context.markable.id)
+            if score and context.deciding_effect == "lost"
+            else None,
             "tag_ids": ann.tag_ids if ann else [],
             "touches": [
                 touch(e)

@@ -211,11 +211,19 @@ class Deciding(Artifact):
     effect: Literal["won", "lost"]
 
 
+class RuleStat(Artifact):
+    """A touch's line on the stat sheet (``loss_rule.touch_stats``)."""
+
+    event_id: str
+    stat: str
+
+
 class RulePoint(Artifact):
     rally_index: int = Field(ge=1)
     winner: Side | None
     loss_reason: str | None
     deciding: Deciding | None = None
+    stats: list[RuleStat] = []
 
 
 RULE_VERSION = 1

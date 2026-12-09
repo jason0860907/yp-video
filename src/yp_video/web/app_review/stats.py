@@ -66,6 +66,8 @@ class PlayerLine(TypedDict):
     #: (決定得分 / 決定失分); only matches with a rule result count.
     won: int
     lost: int
+    #: The player's touches on the stat sheet: line (TOUCH_STATS) -> count.
+    stats: dict[str, int]
 
 
 class LossReasonShare(TypedDict):
@@ -96,6 +98,26 @@ class Stats(TypedDict):
     #: Most touches first.
     players: list[PlayerLine]
     losses: list[Losses]
+    #: 對方失誤: the opponents' points lost by a touch of theirs, by its
+    #: category; empty without teams.
+    opponent_errors: dict[str, int]
+
+
+#: The stat sheet's lines (``TouchStat``): category.outcome, as the loss rule
+#: files touches (``yp_video.court.loss_rule.touch_stats``).
+TOUCH_STATS = frozenset(
+    f"{category}.{outcome}"
+    for category, outcomes in {
+        "serve": ("ace", "in", "error"),
+        "receive": ("attack", "no_attack", "lost"),
+        "attack": ("kill", "error", "blocked", "in"),
+        "block": ("kill", "touch", "lost"),
+        "dig": ("attack", "no_attack", "lost"),
+        "free": ("attack", "no_attack", "lost"),
+        "set": ("good", "bad", "lost"),
+    }.items()
+    for outcome in outcomes
+)
 
 
 def team(sides: TeamSides | None, side: str | None, rally_index: int) -> str | None:
@@ -127,12 +149,15 @@ def summary(
     def line(player: dict) -> dict:
         return players.setdefault(
             player["id"],
-            {"player": player, "touches": dict.fromkeys(KINDS, 0), "won": 0, "lost": 0},
+            {"player": player, "touches": dict.fromkeys(KINDS, 0), "won": 0, "lost": 0, "stats": {}},
         )
 
     for clip in preview["actions"]:
         if clip["kind"] in KINDS and clip["player"]:
             line(clip["player"])["touches"][clip["kind"]] += 1
+            if clip["stat"]:
+                stats = line(clip["player"])["stats"]
+                stats[clip["stat"]] = stats.get(clip["stat"], 0) + 1
 
     rally_by_index = {r.index: r for r in rallies}
     points = []
@@ -147,6 +172,7 @@ def summary(
                 "losing": (team(sides, lost, rally.index) if rally else None) or lost,
                 "losing_team": team(sides, lost, rally.index) if rally else None,
                 "reason": clip["loss_reason"],
+                "losing_stat": clip["losing_stat"],
             }
         )
     has_teams = any(p["losing_team"] for p in points)
@@ -211,4 +237,11 @@ def summary(
         "progression": progression,
         "players": ranked,
         "losses": losses,
+        "opponent_errors": dict(
+            Counter(
+                p["losing_stat"].split(".")[0]
+                for p in points
+                if p["losing_team"] == "them" and p["losing_stat"]
+            )
+        ),
     }

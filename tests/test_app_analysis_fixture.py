@@ -116,6 +116,7 @@ def actual(f: dict) -> dict:
                 "touches": {k: n for k, n in p["touches"].items() if n},
                 "won": p["won"],
                 "lost": p["lost"],
+                "stats": p["stats"],
             }
             for p in stats["players"]
         ],
