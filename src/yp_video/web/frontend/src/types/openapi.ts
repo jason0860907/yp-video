@@ -2686,6 +2686,8 @@ export interface components {
             /** Winner */
             winner: ("left" | "right" | "near" | "far") | null;
             court_score: components["schemas"]["CourtScore"] | null;
+            /** Deciding Effect */
+            deciding_effect: ("won" | "lost") | null;
             /** Tag Ids */
             tag_ids: string[];
             /** Touches */
@@ -3982,8 +3984,10 @@ export interface components {
             touches: {
                 [key: string]: number;
             };
-            /** Deciding */
-            deciding: number;
+            /** Won */
+            won: number;
+            /** Lost */
+            lost: number;
         };
         /** PlaylistInfo */
         PlaylistInfo: {

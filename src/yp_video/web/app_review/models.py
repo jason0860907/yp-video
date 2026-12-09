@@ -203,6 +203,32 @@ class Identification(Artifact):
     units: list[Unit]
 
 
+class Deciding(Artifact):
+    """The touch that decided a point: an action event, and whether it won
+    or lost the point for its side."""
+
+    event_id: str
+    effect: Literal["won", "lost"]
+
+
+class RulePoint(Artifact):
+    rally_index: int = Field(ge=1)
+    winner: Side | None
+    loss_reason: str | None
+    deciding: Deciding | None = None
+
+
+RULE_VERSION = 1
+
+
+class LossRule(Artifact):
+    """The loss rule's blob (``yp_video.court.loss_rule``), as the App reads
+    it (``LossRuleResult``): only ``RULE_VERSION``."""
+
+    version: Literal[1]
+    points: list[RulePoint]
+
+
 class LibraryRally(Rally):
     id: str
     match_id: str
@@ -213,6 +239,9 @@ class Bundle(StrictModel):
     result: Result
     corrections: Corrections | None = None
     identification: Identification | None = None
+    # The loss rule's result the App applies: winners, reasons, deciding
+    # touches. None = the match has none.
+    rule: LossRule | None = None
     # The current per-match rows from the library /sync response. These own
     # App UUIDs and freely trimmed rally bounds, which corrections omits.
     library_rallies: list[LibraryRally] | None = None

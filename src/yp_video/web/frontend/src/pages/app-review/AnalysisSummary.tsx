@@ -275,7 +275,8 @@ function PlayerTable({ stats }: { stats: Stats }) {
                 {KIND[k].short}
               </th>
             ))}
-            <th className="px-2 py-2 text-center font-semibold">決定分</th>
+            <th className="px-2 py-2 text-center font-semibold">決定得分</th>
+            <th className="px-2 py-2 text-center font-semibold">決定失分</th>
           </tr>
         </thead>
         <tbody>
@@ -300,7 +301,8 @@ function PlayerTable({ stats }: { stats: Stats }) {
                   {p.touches[k] ?? 0}
                 </td>
               ))}
-              <td className="px-2 py-1.5 text-center tabular-nums text-text-primary">{p.deciding}</td>
+              <td className="px-2 py-1.5 text-center tabular-nums text-text-primary">{p.won}</td>
+              <td className="px-2 py-1.5 text-center tabular-nums text-text-primary">{p.lost}</td>
             </tr>
           ))}
         </tbody>

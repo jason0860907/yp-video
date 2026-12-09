@@ -62,8 +62,10 @@ class PlayerLine(TypedDict):
     player: Player
     #: Touch kind (KINDS) -> count.
     touches: dict[str, int]
-    #: Score clips the player made the deciding play of.
-    deciding: int
+    #: Points the player's touch decided, as the loss rule judged them
+    #: (決定得分 / 決定失分); only matches with a rule result count.
+    won: int
+    lost: int
 
 
 class LossReasonShare(TypedDict):
@@ -119,13 +121,13 @@ def summary(
         side = winner(rally)
         return team(sides, side, rally.index) or side
 
-    # Touches and the deciding plays, per rostered player.
+    # Touches and the points they decided, per rostered player.
     players: dict[int, dict] = {}
 
     def line(player: dict) -> dict:
         return players.setdefault(
             player["id"],
-            {"player": player, "touches": dict.fromkeys(KINDS, 0), "deciding": 0},
+            {"player": player, "touches": dict.fromkeys(KINDS, 0), "won": 0, "lost": 0},
         )
 
     for clip in preview["actions"]:
@@ -135,8 +137,8 @@ def summary(
     rally_by_index = {r.index: r for r in rallies}
     points = []
     for clip in preview["scores"]:
-        if clip["player"]:
-            line(clip["player"])["deciding"] += 1
+        if clip["player"] and clip["deciding_effect"]:
+            line(clip["player"])[clip["deciding_effect"]] += 1
         rally = rally_by_index.get(clip["rally_index"])
         won = winner(rally) if rally else None
         lost = OPPOSITE[won] if won else None

@@ -10,7 +10,7 @@ from botocore.exceptions import ClientError
 from yp_video.config import load_env
 from yp_video.web.r2_client import R2Client, r2_client
 
-from .models import CORRECTIONS_VERSION, IDENTIFICATION_VERSIONS, Bundle
+from .models import CORRECTIONS_VERSION, IDENTIFICATION_VERSIONS, RULE_VERSION, Bundle
 
 
 class CustomerArtifacts(R2Client):
@@ -96,9 +96,9 @@ def library_match(user: str, match: str) -> tuple[dict, dict]:
 
 def match_bundle(lib: dict, row: dict) -> tuple[Bundle, list[str]]:
     """The App's inputs for one match: the latest analysis the App shows, the
-    user's corrections, the identification they point at, and the rallies as
-    synced — trims, UUIDs and deletions included. Also returns what the App
-    would have silently dropped."""
+    user's corrections, the identification they point at, the loss rule's
+    result, and the rallies as synced — trims, UUIDs and deletions included.
+    Also returns what the App would have silently dropped."""
     keys = row["r2_keys"]
     if not keys["result"]:
         raise ValueError("This match has no analysis result yet")
@@ -114,11 +114,21 @@ def match_bundle(lib: dict, row: dict) -> tuple[Bundle, list[str]]:
             f"{CORRECTIONS_VERSION}, so the user currently sees the uncorrected result."
         )
         corrections = None
+    # The App applies the rule result /sync hands it (``loss_rule_url``),
+    # and only the blob version it reads.
+    rule = customer.read_json(keys["rules"]) if row["loss_rule_url"] and keys["rules"] else None
+    if rule and rule.get("version") != RULE_VERSION:
+        notes.append(
+            f"Loss rule result is version {rule.get('version')}; the App reads only "
+            f"{RULE_VERSION}, so the user currently sees no rule winners, reasons or deciding touches."
+        )
+        rule = None
     folder = next((f for f in lib["folders"] if f["id"] == row["folder_id"]), None)
     bundle = Bundle.model_validate(
         {
             "result": customer.read_json(keys["result"]),
             "corrections": corrections,
+            "rule": rule,
             "library_rallies": [
                 r for r in lib["rallies"] if r["match_id"] == row["id"]
             ],

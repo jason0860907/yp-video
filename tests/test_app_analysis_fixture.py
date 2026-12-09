@@ -90,6 +90,7 @@ def fixture_bundle(f: dict) -> Bundle:
                 },
                 "team_sides": f["team_sides"],
             },
+            "rule": {"version": 1, "job_id": "rule", "match_id": "match", "points": f["rule"]},
             "identification": {
                 "version": 7,
                 "job_id": "identify",
@@ -113,7 +114,8 @@ def actual(f: dict) -> dict:
             {
                 "id": p["player"]["id"],
                 "touches": {k: n for k, n in p["touches"].items() if n},
-                "deciding": p["deciding"],
+                "won": p["won"],
+                "lost": p["lost"],
             }
             for p in stats["players"]
         ],

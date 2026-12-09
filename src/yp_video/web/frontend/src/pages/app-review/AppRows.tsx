@@ -7,6 +7,8 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import {
   APP,
+  decidingLabel,
+  KINDS,
   kindOf,
   lossReasonLabel,
   OPPOSITE,
@@ -195,7 +197,10 @@ export function ScoreCard({
   extra?: ReactNode;
 }) {
   const losing = clip.winner ? OPPOSITE[clip.winner] : null;
-  const last = [...clip.touches].reverse().find((t) => t.kind !== 'score');
+  // The deciding touch: the one the point is credited to.
+  const deciding = clip.touches.find(
+    (t) => t.event_id === clip.event_id && (KINDS as readonly string[]).includes(t.kind),
+  );
   const who = clip.player ? playerTitle(clip.player) : '未配對';
   return (
     <Row selected={selected} emphasis={!!losing && !!clip.loss_reason} onClick={onClick}>
@@ -216,11 +221,11 @@ export function ScoreCard({
           {clip.winner ? WINNER[clip.winner] : '勝方待確認'}
         </TintTag>
       </div>
-      {(last || losing) && (
+      {(deciding || losing) && (
         <div className="flex items-center gap-1.5">
-          {last && (
+          {deciding && (
             <span className="truncate text-[10px] font-semibold text-text-secondary">
-              決定分：{who} · {kindOf(last.kind).long}
+              {decidingLabel(clip.deciding_effect)}：{who} · {kindOf(deciding.kind).long}
             </span>
           )}
           <span className="flex-1" />

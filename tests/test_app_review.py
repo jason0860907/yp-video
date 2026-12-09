@@ -605,7 +605,7 @@ def test_library_bounds_cannot_overlap_neighbor(store):
 MATCH = "0b7e1f2a-5d7c-4a8e-9f3b-2c1d0e9f8a7b"
 
 
-def app_library(b, **keys):
+def app_library(b, loss_rule_url=None, **keys):
     """What the Worker's admin API returns for a user owning one match."""
     return {
         "matches": [
@@ -614,6 +614,7 @@ def app_library(b, **keys):
                 "owner_id": "user",
                 "deleted_at": None,
                 "folder_id": None,
+                "loss_rule_url": loss_rule_url,
                 "source_video": {
                     "id": "s",
                     "r2_key": "src.mp4",
@@ -624,6 +625,7 @@ def app_library(b, **keys):
                     "result": "results/user/match/job.json",
                     "corrections": "corrections/user/match.json",
                     "reid": None,
+                    "rules": None,
                     **keys,
                 },
             }
@@ -640,10 +642,10 @@ def app_library(b, **keys):
     }
 
 
-def serve_library(monkeypatch, b, **keys):
+def serve_library(monkeypatch, b, loss_rule_url=None, **keys):
     from yp_video.web.app_review import sources
 
-    monkeypatch.setattr(sources, "library", lambda user: app_library(b, **keys))
+    monkeypatch.setattr(sources, "library", lambda user: app_library(b, loss_rule_url, **keys))
     payloads = {
         "results/user/match/job.json": {**b.result.model_dump(), "match_id": MATCH},
         "corrections/user/match.json": {
@@ -774,6 +776,60 @@ def test_library_source_joins_synced_rallies_and_named_identification(monkeypatc
     row["r2_keys"]["result"] = None
     with pytest.raises(ValueError, match="no analysis"):
         sources.match_bundle(lib, row)
+
+
+def rule_blob(*points, version=1):
+    return {"version": version, "job_id": "rule", "match_id": MATCH, "points": list(points)}
+
+
+def test_library_source_reads_the_rule_result_the_app_is_handed(monkeypatch):
+    from yp_video.web.app_review import sources
+
+    b = bundle([("serve", 10)])
+    key = f"rules/user/{MATCH}/rule.json"
+    point = {"rally_index": 1, "winner": "near", "loss_reason": "receive_error",
+             "deciding": {"event_id": "f300", "effect": "won"}}
+    payloads = serve_library(monkeypatch, b, loss_rule_url="https://m/rule.json", rules=key)
+    payloads[key] = rule_blob(point)
+    lib, row = sources.library_match("user", MATCH)
+    loaded, notes = sources.match_bundle(lib, row)
+    assert notes == [] and loaded.rule.points[0].deciding.effect == "won"
+    # A version the App does not read: dropped with a note, as the App does.
+    payloads[key] = rule_blob(point, version=2)
+    dropped, notes = sources.match_bundle(lib, row)
+    assert dropped.rule is None and "version 2" in notes[0]
+    # Not handed to the App (rules off): not applied.
+    serve_library(monkeypatch, b, rules=key)
+    lib, row = sources.library_match("user", MATCH)
+    assert sources.match_bundle(lib, row)[0].rule is None
+
+
+def test_the_rule_decides_winners_reasons_and_the_deciding_touch():
+    # A serve, its reception, a spike: the rule says the reception lost it.
+    events = [("serve", 10), ("receive", 11), ("spike", 12)]
+    deciding = {"event_id": "f330", "effect": "lost"}
+    b = bundle(
+        events,
+        rallies=((1, 9, 14), (2, 20, 24)),
+        rule=rule_blob(
+            {"rally_index": 1, "winner": "far", "loss_reason": "receive_error", "deciding": deciding},
+            {"rally_index": 2, "winner": None, "loss_reason": None, "deciding": None},
+        ),
+    )
+    b.result.rallies[0].winner = "near"
+    scores = {c["rally_index"]: c for c in project(b)["scores"]}
+    # The rule's winner outranks the detector; its touch and reason stand.
+    assert scores[1]["winner"] == "far"
+    assert scores[1]["event_id"] == "f330" and scores[1]["deciding_effect"] == "lost"
+    assert (scores[1]["loss_reason"], scores[1]["loss_reason_inferred"]) == ("receive_error", True)
+    # Nothing judged: no reason (not the shape guess), no effect.
+    assert scores[2]["loss_reason"] is None and scores[2]["deciding_effect"] is None
+
+    # The user gives the point back: the rule judged the wrong side.
+    b.corrections.rally_winner_overrides = {1: "near"}
+    score = next(c for c in project(b)["scores"] if c["rally_index"] == 1)
+    assert score["winner"] == "near"
+    assert score["deciding_effect"] is None and score["loss_reason"] is None
 
 
 def test_summary_stats_follow_team_sides_and_round_half_up():

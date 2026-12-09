@@ -4,7 +4,7 @@
  *  in their wide layout). A mark still at the App's guess reads as a guess. */
 
 import { CourtScoreText, PlayerChip, ScoreBadge, TintTag } from './AppRows';
-import { APP, FRAMING, kindOf, lossReasonLabel, rallyTime, tagColor, WINNER } from './appTerms';
+import { APP, decidingLabel, FRAMING, kindOf, lossReasonLabel, rallyTime, tagColor, WINNER } from './appTerms';
 import type { Clip, PlayableClip, Scope, Tag, WindowMode } from './types';
 
 const span = (c: PlayableClip) => `${rallyTime(c.start)}–${rallyTime(c.end)}`;
@@ -66,7 +66,7 @@ export function ClipMarks({ clip, scope, mode, number, tags }: { clip: Clip; sco
               )}
             </Mark>
             {clip.kind !== 'rally' && scope === 'scores' && (
-              <Mark label="決定分">
+              <Mark label={decidingLabel(clip.deciding_effect)}>
                 {clip.player ? <PlayerChip player={clip.player} /> : <span className="text-text-muted">未配對</span>}
               </Mark>
             )}

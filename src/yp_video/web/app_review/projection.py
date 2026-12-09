@@ -3,9 +3,10 @@
 Volleyball rules (attacks, how a point was decided) are not derived here: they
 arrive in the result as ``attacks`` / ``rally_outcomes``, computed once by
 ``yp_video.action.rules``. What is left is framing clips around them and
-applying the customer's corrections, which the App does on-device — with one
-exception, ``TouchIndex.inferred_loss_reason``, which the App also derives
-on-device and this module mirrors. This module
+applying the customer's corrections and the loss rule's result
+(``yp_video.court.loss_rule``: winners, reasons, deciding touches), which the
+App does on-device — with one exception, ``TouchIndex.inferred_loss_reason``,
+which the App also derives on-device and this module mirrors. This module
 mirrors ``Match+Actions.swift`` (``TouchIndex``, ``actionClips``,
 ``scoreClips``) and ``TouchContext.window``; the shared fixture
 ``VolleyIQTests/Fixtures/clip_windows.json`` holds both sides to one answer.
@@ -18,7 +19,7 @@ from typing import Literal, NotRequired, TypedDict
 from yp_video.action import rules
 from yp_video.contracts.action import ACTOR_LABELS, END_LABELS, ActionLabel
 
-from .models import Bundle, Event, Rally, Side, Window
+from .models import Bundle, Deciding, Event, Rally, RulePoint, Side, Window
 from yp_video.action.sets import assign
 from .stats import Player, Stats, summary
 
@@ -78,6 +79,9 @@ class Clip(TypedDict):
     loss_reason_inferred: bool
     winner: Side | None
     court_score: CourtScore | None
+    #: Scores only: whether the deciding touch (``event_id``) won or lost the
+    #: point, as the loss rule judged it; None when nothing did.
+    deciding_effect: Literal["won", "lost"] | None
     tag_ids: list[str]
     touches: list[Touch]
     #: Actions only: the number among clips of the same kind (扣球 #3).
@@ -165,6 +169,9 @@ class Context:
     key: str
     # The build-up opens on a receive with no touch before it in the rally.
     opens_on_receive: bool = False
+    # A point's ending: whether its chain's last touch won or lost it, as the
+    # loss rule judged it.
+    deciding_effect: str | None = None
 
     @property
     def markable(self) -> Event:
@@ -198,7 +205,15 @@ class Context:
 class TouchIndex:
     """Events sliced by rally with the backend's rules re-addressed onto them."""
 
-    def __init__(self, events: list[Event], rallies: list[Rally], bundle: Bundle):
+    def __init__(
+        self,
+        events: list[Event],
+        rallies: list[Rally],
+        bundle: Bundle,
+        rulings: dict[int, Deciding],
+    ):
+        # Rally index -> the loss rule's deciding touch, while it holds.
+        self.rulings = rulings
         # Sort positions, not values: the rules address events by position.
         order = sorted(range(len(events)), key=lambda i: (events[i].time, i))
         position_of = {shipped: p for p, shipped in enumerate(order)}
@@ -334,6 +349,29 @@ class TouchIndex:
         return framed.window(mode), events
 
     def ending(self, anchor: Event, key: str, rally: Rally | None) -> Context:
+        """The play that decided the point: the loss rule's deciding touch
+        when it names one still in the rally (the play up to it, and won or
+        lost), else the outcome's positional guess."""
+        ruling = self.rulings.get(rally.index) if rally else None
+        position = next(
+            (
+                p
+                for p in self.ranges.get(rally.index, [])
+                if self.all[p].id == ruling.event_id and is_touch(self.all[p])
+            ),
+            None,
+        ) if ruling else None
+        if position is not None:
+            chain = self.chain(position)
+            return Context(
+                anchor=anchor,
+                chain=chain,
+                prev=chain[-1],
+                next=None,
+                rally=rally,
+                key=key,
+                deciding_effect=ruling.effect,
+            )
         deciding = (
             [self.all[p] for p in self.outcomes.get(rally.index, (None, []))[1]]
             if rally
@@ -442,9 +480,20 @@ def project(
         return spans is None or any(start <= event.time <= end for start, end in spans)
 
     overrides = correction.rally_winner_overrides if correction else {}
+    # Rally index -> the loss rule's point; None when the match has no rule
+    # result (then the rally-shape guess stands in for its reasons).
+    rule = {p.rally_index: p for p in bundle.rule.points} if bundle.rule else None
 
     def winner(rally: Rally | None):
-        return rally and (overrides.get(rally.index) or rally.winner)
+        """The user's call, then the rule's, then the detector's."""
+        point = rule.get(rally.index) if rule and rally else None
+        return rally and (overrides.get(rally.index) or (point and point.winner) or rally.winner)
+
+    def ruling(rally: Rally) -> RulePoint | None:
+        """The rule's point while it still describes the rally: judged for
+        the side that won it."""
+        point = rule.get(rally.index) if rule else None
+        return point if point and point.winner in (None, winner(rally)) else None
 
     roster = {r.id: r.model_dump() for r in bundle.roster} if corrected else {}
     players = player_ids(bundle) if corrected else {}
@@ -457,7 +506,12 @@ def project(
     removed_scores = (
         {c.key for c in correction.scores if c.removed} if correction else set()
     )
-    index = TouchIndex(bundle.result.action_events, rallies, bundle)
+    index = TouchIndex(
+        bundle.result.action_events,
+        rallies,
+        bundle,
+        {r.index: point.deciding for r in rallies if (point := ruling(r)) and point.deciding},
+    )
     by_rally, totals = court_scores(rallies, winner)
 
     def player(e: Event):
@@ -505,6 +559,7 @@ def project(
             ),
             "winner": winner(rally) if score else None,
             "court_score": by_rally.get(rally.index) if score and rally else None,
+            "deciding_effect": context.deciding_effect if score else None,
             "tag_ids": ann.tag_ids if ann else [],
             "touches": [
                 touch(e)
@@ -561,8 +616,13 @@ def project(
             context.rally.index if context.rally else number,
             context.window("whole_rally" if not context.chain else "full_play"),
             context.chain,
+            # The server's rule outranks the rally-shape guess.
             inferred=context.rally
-            and index.inferred_loss_reason(context.rally.index, removed_actions),
+            and (
+                (point.loss_reason if (point := ruling(context.rally)) else None)
+                if rule is not None
+                else index.inferred_loss_reason(context.rally.index, removed_actions)
+            ),
             score=True,
         )
         for number, context in enumerate(visible_scores, 1)

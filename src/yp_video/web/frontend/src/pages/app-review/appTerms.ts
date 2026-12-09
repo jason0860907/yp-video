@@ -45,6 +45,10 @@ export const WINNER: Record<string, string> = {
   near: '近側得分',
   far: '遠側得分',
 };
+/** PointEffect.decidingLabel: what the loss rule judged the deciding touch
+ *  did to the point; 決定分 when nothing judged it. */
+export const decidingLabel = (effect: 'won' | 'lost' | null | undefined) =>
+  effect === 'won' ? '決定得分' : effect === 'lost' ? '決定失分' : '決定分';
 export const OPPOSITE: Record<string, string> = { left: 'right', right: 'left', near: 'far', far: 'near' };
 
 const LOSS_REASON: Record<string, string> = {
