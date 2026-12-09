@@ -360,6 +360,41 @@ def test_compute_fits_arcs_to_the_ball_track():
     assert positions.compute(calibration, events, {}, None)["arcs"] == []
 
 
+def test_compute_reports_its_flights_as_they_are_fitted():
+    see = _pinhole()
+    events = [
+        {"id": "f30", "frame": 30, "time": 1.0, "label": "set", "ball": None, "rally_id": 1},
+        {"id": "f60", "frame": 60, "time": 2.0, "label": "spike", "ball": None, "rally_id": 1},
+    ]
+    frames = range(30, 61, 2)
+    track = {"fps": 30.0, "frames": {
+        str(f): [[*see(p), 0.9]] for f, p in zip(frames, _flight([(f - 30) / 30 for f in frames]))
+    }}
+    reported: list[float] = []
+    positions.compute(_calibration(see), events, {}, track, reported.append)
+    # One chain, then each touch checked for an open flight.
+    assert reported == pytest.approx([1 / 3, 2 / 3, 1.0])
+
+
+def test_segments_report_progress_by_their_share_of_the_touches():
+    before, after = _pinhole(), _pinhole(center=(7.0, -11.0, 2.5))
+    segments = positions.Segments([
+        positions.Segment(start=0, calibration=_calibration(before)),
+        positions.Segment(start=2.5, calibration=_calibration(after)),
+    ])
+    events = [
+        {"id": "f30", "frame": 30, "time": 1.0, "label": "set", "ball": before((4.0, 2.0, 2.5)), "rally_id": 1},
+        {"id": "f60", "frame": 60, "time": 2.0, "label": "spike", "ball": before((4.0, 2.0, 3.1)), "rally_id": 1},
+        {"id": "f90", "frame": 90, "time": 3.0, "label": "set", "ball": after((6.0, 3.0, 2.5)), "rally_id": 1},
+    ]
+    feet = {"f30": before((4.0, 2.0, 0.0)), "f60": before((4.0, 2.0, 0.0)), "f90": after((6.0, 3.0, 0.0))}
+    reported: list[float] = []
+    positions.compute_segments(segments, events, feet, None, reported.append)
+    # The first camera holds two of the three touches: its one chain is 2/3.
+    assert reported == pytest.approx([2 / 3])
+    assert reported == sorted(reported)
+
+
 def test_open_fit_follows_a_ball_that_left_the_shot_down_to_the_floor():
     see = _pinhole()
     cam = camera.solve(_calibration(see))

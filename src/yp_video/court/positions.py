@@ -16,7 +16,7 @@ and one bad point turns every arc it touches into nonsense.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, NotRequired, TypedDict
 
 import numpy as np
@@ -51,6 +51,14 @@ ARC_SAMPLES = 16
 
 #: An event's feet: normalized image (x, y), or why there are none.
 Feet = Mapping[str, Sequence[float] | str]
+
+#: Told how much of the placing is done, 0–1, as the flights are fitted —
+#: the slow part; placing the touches themselves is instant.
+Progress = Callable[[float], None]
+
+
+def _unreported(_: float) -> None:
+    pass
 
 
 class Segment(BaseModel):
@@ -243,7 +251,10 @@ def _runs(events: list[dict]) -> list[list[dict]]:
     return runs
 
 
-def _flights(events: list[dict], cam: camera.Camera | None, aspect: float, track: Mapping | None) -> list[Arc]:
+def _flights(
+    events: list[dict], cam: camera.Camera | None, aspect: float, track: Mapping | None,
+    on_progress: Progress = _unreported,
+) -> list[Arc]:
     """The ball's arc between each pair of consecutive touches of a rally.
 
     `events` (time order) holds every touch, placed or not, and only
@@ -260,10 +271,23 @@ def _flights(events: list[dict], cam: camera.Camera | None, aspect: float, track
     A placed touch no arc leaves — its next touch unplaced, or the two not
     joinable, or none following within MAX_FLIGHT_S — still gets the flight
     seen after it (`_open_flight`).
+
+    `on_progress` hears each chain fitted, then each touch looked at for an
+    open flight: the units of work, in order.
     """
     rng = np.random.default_rng(0)
     arcs: list[Arc] = []
-    for run in _runs(events):
+    runs = _runs(events)
+    open_flights = cam is not None and track is not None
+    total = len(runs) + (len(events) if open_flights else 0)
+    done = 0
+
+    def advance() -> None:
+        nonlocal done
+        done += 1
+        on_progress(done / total)
+
+    for run in runs:
         anchors = {k: e["ball_3d"] for k, e in enumerate(run) if e["ball_3d"] is not None}
         touches: list[np.ndarray | None] = [e["ball_3d"] for e in run]
         shifts = [0.0] * len(run)
@@ -303,17 +327,18 @@ def _flights(events: list[dict], cam: camera.Camera | None, aspect: float, track
                 "points": [[round(float(v), 2) for v in p] for p in camera.arc(pa, pb, duration, ARC_SAMPLES)],
                 **evidence,
             })
-    if cam is not None and track is not None:
+        advance()
+    if open_flights:
         sent = {arc["from"] for arc in arcs}
         for a, b in zip(events, [*events[1:], None]):
             # A landing sends nothing: what follows it is a bounce.
-            if a["id"] in sent or a["ball_3d"] is None or a["rally_id"] is None or a["label"] in END_LABELS:
-                continue
-            if b is not None and (b["rally_id"] != a["rally_id"] or not 0 < b["time"] - a["time"] <= MAX_FLIGHT_S):
-                b = None
-            arc = _open_flight(cam, aspect, track, a, b, rng)
-            if arc is not None:
-                arcs.append(arc)
+            if a["id"] not in sent and a["ball_3d"] is not None and a["rally_id"] is not None and a["label"] not in END_LABELS:
+                if b is not None and (b["rally_id"] != a["rally_id"] or not 0 < b["time"] - a["time"] <= MAX_FLIGHT_S):
+                    b = None
+                arc = _open_flight(cam, aspect, track, a, b, rng)
+                if arc is not None:
+                    arcs.append(arc)
+            advance()
         arcs.sort(key=lambda arc: arc["start"])
     return arcs
 
@@ -390,15 +415,19 @@ def calibration_summary(calibration: Calibration) -> dict:
     }
 
 
-def compute(calibration: Calibration, events: Sequence[Mapping], feet: Feet, track: Mapping | None) -> CourtPlacement:
+def compute(
+    calibration: Calibration, events: Sequence[Mapping], feet: Feet, track: Mapping | None,
+    on_progress: Progress = _unreported,
+) -> CourtPlacement:
     """Place every event on the court.
 
     `events`: `{id, frame, time, label, ball, rally_id}` — `ball` the visible
     ball's normalized image point or None, `rally_id` None outside every
     rally. `feet`: event id → the actor's feet in the image, or the reason
     there are none (absent: no detection). `track`: the video's ball track
-    (ball/track.py), None when the ball was not detected. Raises
-    geometry.FitError when the marks cannot fit the floor.
+    (ball/track.py), None when the ball was not detected. `on_progress`:
+    how much is done as the flights are fitted. Raises geometry.FitError
+    when the marks cannot fit the floor.
     """
     to_court = np.array(geometry.fit(calibration.points).image_to_court)
     try:
@@ -458,7 +487,7 @@ def compute(calibration: Calibration, events: Sequence[Mapping], feet: Feet, tra
         }
 
     # First: fitting the arcs refines the touches' ball_3d.
-    arcs = _flights(placed, cam, calibration.frame_size[0] / calibration.frame_size[1], track)
+    arcs = _flights(placed, cam, calibration.frame_size[0] / calibration.frame_size[1], track, on_progress)
     return {
         "units": "m",
         "court": {"length": length, "width": width},
@@ -467,17 +496,27 @@ def compute(calibration: Calibration, events: Sequence[Mapping], feet: Feet, tra
     }
 
 
-def compute_segments(segments: Segments, events: Sequence[Mapping], feet: Feet, track: Mapping | None) -> CourtPlacement:
+def compute_segments(
+    segments: Segments, events: Sequence[Mapping], feet: Feet, track: Mapping | None,
+    on_progress: Progress = _unreported,
+) -> CourtPlacement:
     """`compute` for a video calibrated once per camera position: each
     segment places the events from its start until the next one's, so no
-    arc joins touches seen through two cameras. Raises geometry.FitError
-    when any segment's marks cannot fit the floor."""
+    arc joins touches seen through two cameras. `on_progress` hears the
+    whole video's progress, each segment weighed by its share of the
+    touches. Raises geometry.FitError when any segment's marks cannot fit
+    the floor."""
     parts = segments.root
     ends = [s.start for s in parts[1:]] + [float("inf")]
-    placed = [
-        compute(part.calibration, [e for e in events if part.start <= e["time"] < end], feet, track)
-        for part, end in zip(parts, ends)
-    ]
+    shares = [[e for e in events if part.start <= e["time"] < end] for part, end in zip(parts, ends)]
+    total = sum(len(share) for share in shares)
+    placed = []
+    before = 0
+    for part, share in zip(parts, shares):
+        def scaled(f: float, start: int = before, weight: int = len(share)) -> None:
+            on_progress((start + f * weight) / total)
+        placed.append(compute(part.calibration, share, feet, track, scaled))
+        before += len(share)
     return {
         "units": "m",
         "court": {"length": geometry.COURT_LENGTH, "width": geometry.COURT_WIDTH},
