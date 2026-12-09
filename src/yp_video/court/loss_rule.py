@@ -30,7 +30,9 @@ A single piece of lower evidence never overrides a higher one.
 
 Three steps. ``settle`` fixes each rally's winner and server across the
 match. ``reconstruct`` makes one rally physically possible. ``decide`` reads
-the cause off how it ended. ``_rallies`` first turns the three blobs into the
+the cause off how it ended, and the touch that decided it: the loser's touch
+that failed (the point lost by it), else the winner's ball the loser never
+played (the point won by it). ``_rallies`` first turns the three blobs into the
 rallies these read, porting the App's own flight rules (CourtResult.swift,
 TouchRecord.swift) and its side and set rules (TeamSides.swift,
 MatchSets.swift).
@@ -44,6 +46,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from typing import NamedTuple
 
 from yp_video.action.sets import assign
 from yp_video.contracts import InvalidInputError
@@ -93,15 +96,21 @@ def judge(
     ``rallies`` are the match's live rallies (``{index, start, end,
     winner}``), the user's edits applied; ``corrections`` the App's blob, or
     None. A winner the user set is kept. ``loss_reason`` is a LossReason raw
-    value, None when nothing can be told."""
+    value, None when nothing can be told; ``deciding`` the touch that
+    decided the point (``{event_id, effect}``, effect "won" or "lost"), None
+    when the rule cannot tell or the touch was inferred, not detected."""
     try:
         settled = settle(_rallies(analysis, court, corrections or {}, rallies))
     except (KeyError, TypeError, IndexError) as exc:
         raise InvalidInputError(f"Unreadable loss rule input: {exc!r}") from exc
     return [
-        {"rally_index": r["index"], "winner": r["winner"], "loss_reason": decide(r)}
+        {"rally_index": r["index"], "winner": r["winner"], **_point(decide(r))}
         for r in settled
     ]
+
+
+def _point(verdict: Verdict) -> dict:
+    return {"loss_reason": verdict.reason, "deciding": verdict.deciding}
 
 
 # ---- inputs: the blobs as the rule reads them ----
@@ -752,8 +761,8 @@ def free_ball(ts, i):
 
 
 def loser_failed(ts, w, l, server, last_touch=True):
-    """The cause when the loser's touch failed: the last touch in ts is the
-    loser's."""
+    """The cause when the loser's touch failed, and that touch (the point
+    lost by it): the last touch in ts is the loser's."""
     i = len(ts) - 1
     while i >= 0 and ts[i]["team"] == l:
         i -= 1
@@ -762,62 +771,80 @@ def loser_failed(ts, w, l, server, last_touch=True):
     last = run[-1]
     k = last["kind"]
     proof = seen(last) and not last.get("fixed")
-    if any(t["kind"] == "serve" for t in run):
-        return "serve_error"
+
+    def lost(reason, t=last):
+        return Verdict(reason, _deciding(t, "lost"))
+
+    serve = next((t for t in run if t["kind"] == "serve"), None)
+    if serve:
+        return lost("serve_error", serve)
     # A side's attack ends its run: touches of its own after it handled a ball
     # already dead (or are the same contact detected twice).
     earlier = [t for t in run[:-1] if t["kind"] == "spike"]
     if earlier:
-        return "blocked" if earlier[-1].get("blocked") else "spike_error"
+        return lost("blocked" if earlier[-1].get("blocked") else "spike_error", earlier[-1])
     # Its place in the side's touches: the first answers the other side, the
     # second sets, the one off an organised set attacks.
     setter = len(team) == 2 and last["kind"] != "block"
     if k != "block" and landed(last) == TRACKED and not faulted(last, w) and proof:
         # Tracked landing in the other court, against the score.
-        return ("set_error" if setter and (k == "set" or last.get("was") == "set") else "spike_error" if k == "spike"
+        return lost(("set_error" if setter and (k == "set" or last.get("was") == "set") else "spike_error" if k == "spike"
                 else "chance_ball_send_error" if free_ball(ts, len(ts) - 1) else "set_error" if k == "set" and len(team) >= 2
-                else answering(ts, l, server)[0])
+                else answering(ts, l, server)[0]))
     if k == "spike":
         if last.get("blocked"):
-            return "blocked"
+            return lost("blocked")
         if last.get("was") == "set" and setter and faulted(last, w):
-            return "set_error"
+            return lost("set_error")
         if free_ball(ts, len(ts) - 1):
             # Its set off its own organised set went over: a free ball sent.
-            return "chance_ball_send_error"
+            return lost("chance_ball_send_error")
         if faulted(last, w):
-            return "spike_error"
+            return lost("spike_error")
         cause, attack_unseen, _ = answering(ts, l, server)
         if len(run) == 1 and last.get("at") is None and not has_path(last) and attack_unseen:
             # A lone "attack" with no place of its own, answering the other
             # side's set that stayed on its side: no attack could be made off
             # that ball, so the touch was a defence of its undetected attack.
-            return cause
-        return "spike_error"
+            return lost(cause)
+        return lost("spike_error")
     if k == "block":
         # Blocking the winner's attack is the first line of the defence: an
         # attack that went off the block out (打手出界) or through it beat the
         # defence. Only the blocker touching the net is a fault of its own.
-        return "other" if last.get("net_touch") else "defense_error"
+        return lost("other" if last.get("net_touch") else "defense_error")
     if sends_over(team):
         # Off its organised set a side plays the ball over: a spike is an
         # attack; a pass or set lifted over is a free ball sent (送嗆).
-        return "chance_ball_send_error" if free_ball(ts, len(ts) - 1) else "spike_error"
+        return lost("chance_ball_send_error" if free_ball(ts, len(ts) - 1) else "spike_error")
     if k == "set" and len(team) >= 2:
         if last_touch and seen(last) and has_path(last) and not failed(last) and hittable(last):
             # The set was tracked to where sets are hit, nothing shows it
             # failing, and nobody touched the ball after it: the hit went
             # undetected.
-            return "spike_error"
-        return "set_error"
-    return answering(ts, l, server)[0]
+            return lost("spike_error")
+        return lost("set_error")
+    return lost(answering(ts, l, server)[0])
 
 
-def decide(r):
-    """The loss reason for one settled rally, or None."""
+class Verdict(NamedTuple):
+    """A rally's loss reason and the touch that decided it
+    (``{event_id, effect}``); either None when the rule cannot tell."""
+    reason: str | None
+    deciding: dict | None
+
+
+def _deciding(t, effect):
+    """The decided touch as the result names it; None for a touch the rule
+    put in (no detected event to point at)."""
+    return {"event_id": t["id"], "effect": effect} if t.get("id") else None
+
+
+def decide(r) -> Verdict:
+    """The loss reason for one settled rally and the touch that decided it."""
     w, l = r.get("winner"), r.get("loser")
     if not w:
-        return None
+        return Verdict(None, None)
     server = r.get("server")
     ts = reconstruct(r)
     if not ts:
@@ -825,20 +852,25 @@ def decide(r):
         # so it most likely ended on the serve (the video-checked missing
         # points were hidden serve faults). Without the server there is
         # nothing to go on.
-        return "serve_error" if server == l else "receive_error" if server == w else None
+        return Verdict("serve_error" if server == l else "receive_error" if server == w else None, None)
     last = ts[-1]
     k = last["kind"]
     if last["team"] == l:
         return loser_failed(ts, w, l, server)
-    # The winner's ball was the last touch.
+
+    # The winner's ball was the last touch: the loser never played it, so
+    # it won the point.
+    def won(reason):
+        return Verdict(reason, _deciding(last, "won"))
+
     proof = seen(last) and not last.get("fixed")
     if tracked_fault(last, w) and proof:
         # A tracked fault the score contradicts: the line call was off, or
         # the loser touched the ball on the way. Either way the loser failed
         # to play the ball that came over.
-        return {"serve": "receive_error", "spike": "defense_error", "block": "blocked"}.get(k, "chance_ball_error")
+        return won({"serve": "receive_error", "spike": "defense_error", "block": "blocked"}.get(k, "chance_ball_error"))
     if k in STRIKES and proof and has_path(last) and not crossed(last):
-        return None  # the winner's strike tracked staying on its own side
+        return Verdict(None, None)  # the winner's strike tracked staying on its own side
     prev = ts[-2] if len(ts) > 1 else None
     if (k == "spike" and prev and prev["team"] == l and prev["kind"] not in STRIKES and seen(prev)
             and has_path(prev) and not crossed(prev) and not prev.get("fixed")):
@@ -848,14 +880,15 @@ def decide(r):
     if k not in STRIKES and not crossed(last):
         # The ball was still on the winner's side: what followed went
         # undetected. With touches left a side most often sets and attacks,
-        # so the likeliest end is the loser failing to dig it.
-        return "defense_error" if run_length(ts) < 3 else None
+        # so the likeliest end is the loser failing to dig it — a guess, so
+        # no touch is named.
+        return Verdict("defense_error" if run_length(ts) < 3 else None, None)
     if k == "serve":
-        return "receive_error"
+        return won("receive_error")
     if free_ball(ts, len(ts) - 1):
-        return "chance_ball_error"
+        return won("chance_ball_error")
     if k == "spike":
-        return "defense_error"
+        return won("defense_error")
     if k == "block":
-        return "blocked"
-    return "chance_ball_error"
+        return won("blocked")
+    return won("chance_ball_error")

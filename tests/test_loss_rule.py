@@ -176,7 +176,40 @@ CASES = [
 
 @pytest.mark.parametrize("name,r,cause", CASES, ids=[c[0] for c in CASES])
 def test_cause(name, r, cause):
-    assert decide(r) == cause
+    assert decide(r).reason == cause
+
+
+# ---- the touch that decided the point ----
+
+def touches(*ts):
+    """`ts` with ids, as detected events carry them: e1, e2, ..."""
+    return [dict(t, id=f"e{n}") for n, t in enumerate(ts, 1)]
+
+
+DECIDING = [
+    # (name, rally, the deciding event, its effect on the point)
+    ("扣球出界：失分方的扣球", rally(touches(srv(W), *build_up(L), atk(L, (3, 10), **OUT))), "e4", "lost"),
+    ("發球出界：失分方的發球", rally(touches(srv(L, (4, 10), off_court=True, landing_zone=None)), server=L), "e1", "lost"),
+    ("接發噴出場外：失分方的接發", rally(touches(srv(W), rcv(L, (8, -9.6)))), "e2", "lost"),
+    ("扣球出界後自己人又碰：那記扣球", rally(touches(srv(W), *build_up(L), atk(L, (3, 10), **OUT), rcv(L, (4, -4)))), "e4", "lost"),
+    ("接發停在網前被對方直接扣下：失分方的接發", rally(touches(srv(W), st(L, (3, -0.5)), T("spike", W))), "e2", "lost"),
+    ("Ace：得分方的發球", rally(touches(srv(W))), "e1", "won"),
+    ("扣球得分：得分方的扣球", rally(touches(srv(L), *build_up(W), atk(W, **IN)), server=L), "e4", "won"),
+    ("被攔死：得分方的攔網", rally(touches(srv(W), *build_up(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN))), "e5", "won"),
+    ("被攔回後補救失敗：失分方的補救", rally(touches(srv(W), *build_up(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN), rcv(L))), "e6", "lost"),
+]
+
+
+@pytest.mark.parametrize("name,r,event,effect", DECIDING, ids=[c[0] for c in DECIDING])
+def test_deciding_touch(name, r, event, effect):
+    assert decide(r).deciding == {"event_id": event, "effect": effect}
+
+
+def test_no_deciding_touch_when_the_rule_cannot_tell():
+    stayed = rally(touches(srv(L), *build_up(W), atk(W, (4, -3))), server=L)
+    assert decide(stayed) == (None, None)
+    assert decide(rally([], server=W)).deciding is None  # nothing detected
+
 
 
 # ---- the match: winners and servers ----
@@ -202,7 +235,7 @@ def ending(r, touches, **kw):
 
 def judged(rallies, i):
     r = settle(rallies)[i]
-    return r["winner"], decide(r)
+    return r["winner"], decide(r).reason
 
 
 def test_next_tracked_serve_changes_the_winner():
@@ -293,15 +326,18 @@ def corrections(**kw):
 def test_judge_changes_a_winner_by_the_next_tracked_serve():
     analysis, court, rallies = blobs()
     assert loss_rule.judge(analysis, court, None, rallies) == [
-        {"rally_index": 1, "winner": "far", "loss_reason": "serve_error"},
-        {"rally_index": 2, "winner": "far", "loss_reason": "receive_error"},
+        {"rally_index": 1, "winner": "far", "loss_reason": "serve_error",
+         "deciding": {"event_id": "f30", "effect": "lost"}},
+        {"rally_index": 2, "winner": "far", "loss_reason": "receive_error",
+         "deciding": {"event_id": "f330", "effect": "won"}},
     ]
 
 
 def test_judge_keeps_the_users_winner():
     analysis, court, rallies = blobs()
     got = loss_rule.judge(analysis, court, corrections(rally_winner_overrides={"1": "near"}), rallies)
-    assert got[0] == {"rally_index": 1, "winner": "near", "loss_reason": "receive_error"}
+    assert got[0] == {"rally_index": 1, "winner": "near", "loss_reason": "receive_error",
+                      "deciding": {"event_id": "f30", "effect": "won"}}
 
 
 def test_judge_drops_removed_touches_and_removed_points():

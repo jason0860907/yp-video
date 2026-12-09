@@ -3,8 +3,9 @@
 ``fixtures/loss_rule_matches.json.gz`` holds each match reduced to what the
 rule reads (names anonymised) and the call the measured rule made on every
 rally — the one scored against the users' own marks (2026-12, 81 of 90
-causes, 431 of 442 winners). A change to the rule that moves any call fails
-here: re-measure it, then regenerate the expected calls.
+causes, 431 of 442 winners) — with the touch that decided each point. A
+change to the rule that moves any call fails here: re-measure it, then
+regenerate the expected calls.
 """
 
 import gzip
