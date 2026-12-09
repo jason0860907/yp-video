@@ -205,6 +205,54 @@ def test_deciding_touch(name, r, event, effect):
     assert decide(r).deciding == {"event_id": event, "effect": effect}
 
 
+# ---- each touch's line on the stat sheet ----
+
+def sheet(r):
+    return {s["event_id"]: s["stat"] for s in loss_rule.touch_stats(r, decide(r))}
+
+
+STATS = [
+    # (name, rally, event id -> stat)
+    ("Ace", rally(touches(srv(W))), {"e1": "serve.ace"}),
+    ("發球出界", rally(touches(srv(L, (4, 10), off_court=True, landing_zone=None)), server=L), {"e1": "serve.error"}),
+    ("接發噴出場外", rally(touches(srv(W), rcv(L, (8, -9.6)))), {"e1": "serve.in", "e2": "receive.lost"}),
+    ("扣球出界：接發、舉球都有進攻",
+     rally(touches(srv(W), rcv(L), st(L), atk(L, (3, 10), **OUT))),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.error"}),
+    ("扣球得分", rally(touches(srv(L), rcv(W), st(W), atk(W, **IN)), server=L),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.kill"}),
+    ("被攔死：扣球貼底、攔網得分",
+     rally(touches(srv(W), rcv(L), st(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN))),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.blocked", "e5": "block.kill"}),
+    ("對方扣球沒防起：防守失分", rally(touches(srv(L), rcv(W), st(W), atk(W, **IN), rcv(L)), server=L),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.in", "e5": "dig.lost"}),
+    ("舉球貼網被對方直接扣下：舉球失分",
+     rally(touches(srv(W), rcv(L), st(L, (3, -0.3)), T("spike", W))),
+     {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.lost", "e4": "attack.in"}),
+    ("對方沒進攻、墊過來嗆司，接起後進攻；第三觸送過去不是攻擊也算攻擊欄",
+     rally(touches(srv(L), rcv(W), st(W), rcv(W, (4, 5), contact_h=1.0, **IN),
+                   rcv(L), st(L), atk(L, (3, 10), **OUT)), server=L),
+     {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.bad", "e4": "attack.in",
+      "e5": "free.attack", "e6": "set.good", "e7": "attack.error"}),
+]
+
+
+STATS += [
+    ("接發直接過網、對方沒接到：送過網的球得分，算攻擊得分",
+     rally(touches(srv(L), rcv(W, (4, 5), **IN)), server=L), {"e1": "serve.in", "e2": "attack.kill"}),
+]
+
+
+@pytest.mark.parametrize("name,r,stats", STATS, ids=[c[0] for c in STATS])
+def test_touch_stats(name, r, stats):
+    assert sheet(r) == stats
+
+
+def test_a_point_with_no_winner_grades_nothing():
+    r = rally(touches(srv(W))) | {"winner": None}
+    assert loss_rule.touch_stats(r, decide(r)) == []
+
+
 def test_no_deciding_touch_when_the_rule_cannot_tell():
     stayed = rally(touches(srv(L), *build_up(W), atk(W, (4, -3))), server=L)
     assert decide(stayed) == (None, None)
@@ -327,9 +375,11 @@ def test_judge_changes_a_winner_by_the_next_tracked_serve():
     analysis, court, rallies = blobs()
     assert loss_rule.judge(analysis, court, None, rallies) == [
         {"rally_index": 1, "winner": "far", "loss_reason": "serve_error",
-         "deciding": {"event_id": "f30", "effect": "lost"}},
+         "deciding": {"event_id": "f30", "effect": "lost"},
+         "stats": [{"event_id": "f30", "stat": "serve.error"}]},
         {"rally_index": 2, "winner": "far", "loss_reason": "receive_error",
-         "deciding": {"event_id": "f330", "effect": "won"}},
+         "deciding": {"event_id": "f330", "effect": "won"},
+         "stats": [{"event_id": "f330", "stat": "serve.ace"}]},
     ]
 
 
@@ -337,7 +387,8 @@ def test_judge_keeps_the_users_winner():
     analysis, court, rallies = blobs()
     got = loss_rule.judge(analysis, court, corrections(rally_winner_overrides={"1": "near"}), rallies)
     assert got[0] == {"rally_index": 1, "winner": "near", "loss_reason": "receive_error",
-                      "deciding": {"event_id": "f30", "effect": "won"}}
+                      "deciding": {"event_id": "f30", "effect": "won"},
+                      "stats": [{"event_id": "f30", "stat": "serve.ace"}]}
 
 
 def test_judge_drops_removed_touches_and_removed_points():

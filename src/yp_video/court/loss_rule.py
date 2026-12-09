@@ -32,7 +32,8 @@ Three steps. ``settle`` fixes each rally's winner and server across the
 match. ``reconstruct`` makes one rally physically possible. ``decide`` reads
 the cause off how it ended, and the touch that decided it: the loser's touch
 that failed (the point lost by it), else the winner's ball the loser never
-played (the point won by it). ``_rallies`` first turns the three blobs into the
+played (the point won by it). ``touch_stats`` then files every touch on the
+stat sheet. ``_rallies`` first turns the three blobs into the
 rallies these read, porting the App's own flight rules (CourtResult.swift,
 TouchRecord.swift) and its side and set rules (TeamSides.swift,
 MatchSets.swift).
@@ -98,19 +99,22 @@ def judge(
     None. A winner the user set is kept. ``loss_reason`` is a LossReason raw
     value, None when nothing can be told; ``deciding`` the touch that
     decided the point (``{event_id, effect}``, effect "won" or "lost"), None
-    when the rule cannot tell or the touch was inferred, not detected."""
+    when the rule cannot tell or the touch was inferred, not detected;
+    ``stats`` each detected touch's line on the stat sheet
+    (``[{event_id, stat}]``, see ``touch_stats``)."""
     try:
         settled = settle(_rallies(analysis, court, corrections or {}, rallies))
     except (KeyError, TypeError, IndexError) as exc:
         raise InvalidInputError(f"Unreadable loss rule input: {exc!r}") from exc
     return [
-        {"rally_index": r["index"], "winner": r["winner"], **_point(decide(r))}
+        {"rally_index": r["index"], "winner": r["winner"], **_point(r)}
         for r in settled
     ]
 
 
-def _point(verdict: Verdict) -> dict:
-    return {"loss_reason": verdict.reason, "deciding": verdict.deciding}
+def _point(r) -> dict:
+    verdict = decide(r)
+    return {"loss_reason": verdict.reason, "deciding": verdict.deciding, "stats": touch_stats(r, verdict)}
 
 
 # ---- inputs: the blobs as the rule reads them ----
@@ -892,3 +896,70 @@ def decide(r) -> Verdict:
     if k == "block":
         return won("blocked")
     return won("chance_ball_error")
+
+
+# ---- the stat sheet ----
+
+def touch_stats(r, verdict: Verdict) -> list[dict]:
+    """Each detected touch of a rally with a winner, filed on the stat sheet
+    as ``{event_id, stat}``: a category and how the touch turned out.
+
+    The category is what the touch did for its side: a serve, a block or a
+    spike is one; a side's first touch answers the other side's ball — a
+    reception off the serve (or with the serve undetected), a dig off its
+    attack or block, else a free ball taken; its second sets; its third and
+    later send the ball over, an attack whatever the motion — as does any
+    touch that won the point, which went over and was never played.
+
+    The outcome: the deciding touch won the point (``ace`` / ``kill``) or
+    lost it (``error`` / ``lost``; an attack the other side's block put down
+    is ``blocked``). Any other touch by what followed on its side: a
+    reception, dig, free ball or set that led to the side's attack is
+    ``attack`` / ``good``, one that did not ``no_attack`` / ``bad``. A serve
+    in play is ``in``, an attack played on ``in``, a block that did not end
+    the point ``touch``."""
+    if not r.get("winner"):
+        return []
+    ts = reconstruct(r)
+    return [
+        {"event_id": t["id"], "stat": _stat(ts, i, verdict)}
+        for i, t in enumerate(ts)
+        if t.get("id")  # a touch the rule put in has no detected event to file
+    ]
+
+
+def _stat(ts, i, verdict: Verdict) -> str:
+    deciding = verdict.deciding or {}
+
+    def effect_of(t):
+        return deciding["effect"] if t.get("id") and deciding.get("event_id") == t["id"] else None
+
+    t = ts[i]
+    effect = effect_of(t)
+    k = t["kind"]
+    start = i
+    while start > 0 and ts[start - 1]["team"] == t["team"]:
+        start -= 1
+    side = ts[start:]
+    run = side[:next((j for j, u in enumerate(side) if u["team"] != t["team"]), len(side))]
+    place = len(team_touches(ts[start:i + 1]))  # 1st, 2nd, ... touch of its side
+    attacked = any(u["kind"] == "spike" for u in run[i - start + 1:])
+    following = ts[i + 1] if i + 1 < len(ts) else None
+    if k == "serve":
+        return {"won": "serve.ace", "lost": "serve.error"}.get(effect, "serve.in")
+    if k == "block":
+        return {"won": "block.kill", "lost": "block.lost"}.get(effect, "block.touch")
+    if k == "spike" or place >= 3 or effect == "won":
+        if effect == "won":
+            return "attack.kill"
+        put_down = (following is not None and following["team"] != t["team"]
+                    and following["kind"] == "block" and effect_of(following) == "won")
+        if (effect == "lost" and verdict.reason == "blocked") or put_down:
+            return "attack.blocked"
+        return "attack.error" if effect == "lost" else "attack.in"
+    if place == 2:
+        return "set.lost" if effect == "lost" else "set.good" if attacked else "set.bad"
+    came = ts[start - 1]["kind"] if start > 0 else "serve"
+    category = "receive" if came == "serve" else "dig" if came in ("spike", "block") else "free"
+    return f"{category}.lost" if effect == "lost" else f"{category}.attack" if attacked else f"{category}.no_attack"
+
