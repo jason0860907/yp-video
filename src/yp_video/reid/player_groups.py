@@ -1,4 +1,4 @@
-"""Split one video's appearances (units) into up to 15 players.
+"""Split one video's appearances (units) into up to 20 players.
 
 The reference the App's Swift port is checked against
 (``VolleyIQ/VolleyIQTests/Fixtures/player_groups.json``), so it is plain
@@ -53,7 +53,7 @@ class GroupParams:
 #: .748 / recall .726 / F0.5 .743 with 1% of touches unassigned, the best
 #: join distance on a .006–.030 grid (the old package's 8 / 0.012 scored
 #: .667). Distances are the package's: retune with any new ReID weights.
-PLAYER_GROUP_PARAMS = GroupParams(seeds=12, extra=3, min_seed_events=8, join_distance=0.024)
+PLAYER_GROUP_PARAMS = GroupParams(seeds=12, extra=8, min_seed_events=8, join_distance=0.024)
 
 
 class _Clusters:
