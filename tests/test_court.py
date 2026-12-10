@@ -8,7 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from yp_video.court import annotations as store
-from yp_video.court import camera, geometry, positions, trajectory
+from yp_video.action import rules
+from yp_video.court import camera, geometry, positions, recheck, trajectory
 from yp_video.court.annotations import Calibration
 from yp_video.extraction import feet as extraction_feet
 from yp_video.web.routers import court as routes
@@ -274,7 +275,7 @@ def test_segments_place_each_touch_through_the_camera_of_its_time():
         {"id": "f90", "frame": 90, "time": 3.0, "label": "set", "ball": after((6.0, 3.0, 2.5)), "rally_id": 1},
     ]
     feet = {"f30": before((4.0, 2.0, 0.0)), "f60": before((4.0, 2.0, 0.0)), "f90": after((6.0, 3.0, 0.0))}
-    result = positions.compute_segments(segments, events, feet, None)
+    result, _ = positions.compute_segments(segments, events, feet, None, fix=False, analysis=None, protected=())
     by_id = {e["id"]: e for e in result["events"]}
     assert by_id["f60"]["court_xy"] == pytest.approx([4.0, 2.0], abs=0.01)
     assert by_id["f90"]["court_xy"] == pytest.approx([6.0, 3.0], abs=0.01)
@@ -389,7 +390,7 @@ def test_segments_report_progress_by_their_share_of_the_touches():
     ]
     feet = {"f30": before((4.0, 2.0, 0.0)), "f60": before((4.0, 2.0, 0.0)), "f90": after((6.0, 3.0, 0.0))}
     reported: list[float] = []
-    positions.compute_segments(segments, events, feet, None, reported.append)
+    positions.compute_segments(segments, events, feet, None, reported.append, fix=False, analysis=None, protected=())
     # The first camera holds two of the three touches: its one chain is 2/3.
     assert reported == pytest.approx([2 / 3])
     assert reported == sorted(reported)
@@ -514,3 +515,163 @@ def test_chain_meets_at_every_touch_and_finds_its_time():
     assert chain.touches[1] == pytest.approx(p1, abs=0.05)
     assert chain.shifts[1] == pytest.approx(-late, abs=0.01)
     assert [n for n, _ in chain.seen] == [len(times[0]), len(times[1])]
+
+
+# ── compute_segments: the action fix ─────────────────────────────────────
+
+def _rally(index, start, end):
+    return {"index": index, "set": 1, "start": start, "end": end, "score": 50, "winner": None}
+
+
+def _fix_inputs(see, touches, rallies):
+    """`touches`: (frame, label, ball 3D, score) — the analysis result, the
+    court events the worker derives from it, and the actor's feet under
+    each ball."""
+    action_events = [
+        {"id": f"f{f}", "label": label, "time": f / 30, "frame": f, "xy": list(see(p)), "visible": True, "score": s}
+        for f, label, p, s in touches
+    ]
+    events = [
+        {"id": e["id"], "frame": e["frame"], "time": e["time"], "label": e["label"], "ball": e["xy"],
+         "rally_id": next(r["index"] for r in rallies if r["start"] <= e["time"] <= r["end"])}
+        for e in action_events
+    ]
+    feet = {f"f{f}": see((p[0], p[1], 0.0)) for f, _, p, _ in touches}
+    return {"rallies": rallies, "action_events": action_events}, events, feet
+
+
+# Rally 1: a block 0.1 s after the receive, 6 m away — no ball flies that
+# fast (recheck C3): it goes, the lower score. Rally 2 is all reachable.
+RALLY_1 = [(30, "receive", (6.0, 3.0, 1.0), 0.9), (33, "block", (2.0, 8.5, 1.0), 0.3),
+           (60, "set", (5.0, 4.0, 2.5), 0.8), (90, "spike", (7.0, 3.0, 3.0), 0.9)]
+RALLY_2 = [(150, "receive", (5.0, 3.0, 1.0), 0.9), (180, "set", (6.0, 4.0, 2.5), 0.8),
+           (210, "spike", (7.5, 3.0, 3.0), 0.9)]
+FIX_RALLIES = [_rally(1, 0.5, 3.5), _rally(2, 4.5, 7.5)]
+NO_BALL = {"fps": 30.0, "frames": {}}
+
+
+def test_fix_off_matches_today():
+    see = _pinhole()
+    calibration = _calibration(see)
+    _, events, feet = _fix_inputs(see, RALLY_1 + RALLY_2, FIX_RALLIES)
+    segments = positions.Segments([positions.Segment(start=0, calibration=calibration)])
+    with patch.object(positions, "compute", wraps=positions.compute) as compute:
+        placement, fix = positions.compute_segments(
+            segments, events, feet, NO_BALL, fix=False, analysis=None, protected=(),
+        )
+    assert fix is None and compute.call_count == 1
+    assert placement == positions.compute(calibration, events, feet, NO_BALL)
+
+
+def test_fix_attacks_point_at_the_revised_touches():
+    see = _pinhole()
+    analysis, events, feet = _fix_inputs(see, RALLY_1, FIX_RALLIES[:1])
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    _, fix = positions.compute_segments(
+        segments, events, feet, NO_BALL, fix=True, analysis=analysis, protected=(),
+    )
+    kept = [e for e in analysis["action_events"] if e["id"] != "f33"]
+    assert fix["version"] == 1
+    assert fix["action_events"] == kept
+    # The block gone, the attack is receive → set → spike at their new places.
+    assert fix["attacks"] == [{"rally_index": 1, "event_indices": [0, 1, 2]}]
+    assert fix["rally_outcomes"] == rules.rally_outcomes(FIX_RALLIES[:1], kept)
+    assert [e["id"] for e in fix["events"]] == ["f30", "f60", "f90"]
+    assert [(a["from"], a["to"]) for a in fix["arcs"] if a["to"]] == [("f30", "f60"), ("f60", "f90")]
+
+
+def test_fix_protected_event_is_kept():
+    see = _pinhole()
+    analysis, events, feet = _fix_inputs(see, RALLY_1, FIX_RALLIES[:1])
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    placement, fix = positions.compute_segments(
+        segments, events, feet, NO_BALL, fix=True, analysis=analysis, protected={"f33"},
+    )
+    assert fix["action_events"] == analysis["action_events"]
+    assert fix["events"] == placement["events"] and fix["arcs"] == placement["arcs"]
+
+
+def test_unchanged_rallies_not_refit():
+    see = _pinhole()
+    analysis, events, feet = _fix_inputs(see, RALLY_1 + RALLY_2, FIX_RALLIES)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    with patch.object(positions, "compute", wraps=positions.compute) as compute:
+        placement, fix = positions.compute_segments(
+            segments, events, feet, NO_BALL, fix=True, analysis=analysis, protected=(),
+        )
+    # Placed once, then only the revised rally again.
+    assert compute.call_count == 2
+    assert {e["rally_id"] for e in compute.call_args_list[1].args[1]} == {1}
+    assert [a for a in fix["arcs"] if a["rally_id"] == 2] == [a for a in placement["arcs"] if a["rally_id"] == 2]
+    assert [e for e in fix["events"] if e["rally_id"] == 2] == [
+        e for e in placement["events"] if e["rally_id"] == 2
+    ]
+    assert "f33" not in {e["id"] for e in fix["events"]}
+
+
+def test_fix_no_pair_across_segments():
+    # The receive closes one camera's segment, the bogus block opens the
+    # next: each segment is checked on its own, so the pair is never judged.
+    see = _pinhole()
+    calibration = _calibration(see)
+    analysis, events, feet = _fix_inputs(see, RALLY_1, FIX_RALLIES[:1])
+    segments = positions.Segments([
+        positions.Segment(start=0, calibration=calibration),
+        positions.Segment(start=1.05, calibration=calibration),
+    ])
+    _, fix = positions.compute_segments(
+        segments, events, feet, NO_BALL, fix=True, analysis=analysis, protected=(),
+    )
+    assert fix["action_events"] == analysis["action_events"]
+
+
+def test_fix_maps_revised_events_back_to_the_analysis():
+    # A set relabelled (C2) and a dropped landing brought back (C1).
+    see = _pinhole()
+    analysis, events, feet = _fix_inputs(see, RALLY_1, FIX_RALLIES[:1])
+    landing = {"id": "f100", "label": "score", "time": 100 / 30, "frame": 100, "xy": list(see((12.0, 4.0, 0.0))),
+               "visible": True, "score": 0.4, "rule": "score_dedupe"}
+    analysis["action_dropped"] = [landing]
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+
+    def revise(placed, track, calibration, *, dropped, protected):
+        assert dropped == [landing] and all("score" in e for e in placed)
+        out = [dict(e) for e in placed if e["id"] != "f33"]
+        out[1] |= {"label": "receive", "revised_by": "C2"}
+        revived = {"id": "f100", "frame": 100, "time": 3.333, "rally_id": 1, "label": "score",
+                   "ball_image": landing["xy"], "ball_3d": None, "score": 0.4, "revised_by": "C1"}
+        return [*out, revived]
+
+    with patch.object(recheck, "recheck", revise):
+        _, fix = positions.compute_segments(
+            segments, events, feet, NO_BALL, fix=True, analysis=analysis, protected=(),
+        )
+    receive, relabelled, spike, revived = fix["action_events"]
+    assert receive == analysis["action_events"][0] and spike == analysis["action_events"][3]
+    assert relabelled == {**analysis["action_events"][2], "label": "receive", "revised_by": "C2"}
+    assert revived == {k: v for k, v in landing.items() if k != "rule"} | {"revised_by": "C1"}
+    placed = {e["id"]: e for e in fix["events"]}
+    assert placed["f60"]["label"] == "receive"
+    assert placed["f100"]["court_xy"] == pytest.approx([12.0, 4.0], abs=0.01)
+
+
+def test_fix_progress_runs_through_the_check_and_the_refit():
+    see = _pinhole()
+    analysis, events, feet = _fix_inputs(see, RALLY_1 + RALLY_2, FIX_RALLIES)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    reported: list[float] = []
+    checked = recheck.recheck
+
+    def check(*args, **kwargs):
+        reported.append("check")
+        return checked(*args, **kwargs)
+
+    with patch.object(recheck, "recheck", check):
+        positions.compute_segments(
+            segments, events, feet, NO_BALL, reported.append, fix=True, analysis=analysis, protected=(),
+        )
+    at = reported.index("check")
+    assert reported[at - 1] == pytest.approx(positions.FIX_FIRST_PASS)
+    fractions = [f for f in reported if f != "check"]
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0
+    assert positions.FIX_CHECKED in fractions and any(positions.FIX_CHECKED < f < 1.0 for f in fractions)

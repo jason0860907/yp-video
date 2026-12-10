@@ -9,6 +9,11 @@ from local records and annotations, the worker from the analysis and
 identify results — through `compute_segments`, as an App match is
 calibrated again wherever its camera moved). Pure — no file is read here.
 
+`compute_segments(fix=True)` also hands back the action fix: the actions as
+the trajectory's second check (court/recheck.py) revised them, and the
+rallies it changed placed again. The court placement itself is never
+revised — the fix is a file of its own.
+
 A position that cannot be real is left out rather than drawn: feet past the
 free zone, or a contact higher than anyone reaches, is a failed projection —
 and one bad point turns every arc it touches into nonsense.
@@ -16,14 +21,16 @@ and one bad point turns every arc it touches into nonsense.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Literal, NotRequired, TypedDict
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
+from yp_video.action import rules
 from yp_video.contracts.action import END_LABELS
-from yp_video.court import camera, geometry, trajectory
+from yp_video.court import camera, geometry, recheck, trajectory
 from yp_video.court.annotations import Calibration
 
 #: How far past the court lines a player can still stand (the free zone).
@@ -159,6 +166,28 @@ class CourtPlacement(TypedDict):
     court: CourtSize
     events: list[PositionedEvent]
     arcs: list[Arc]
+
+
+class ActionFix(TypedDict):
+    """The actions as the second check revised them, and where they were:
+    the rallies it changed placed again, the rest as first placed."""
+
+    version: Literal[1]
+    #: The analysis' action_events revised, same shape: one relabelled or
+    #: brought back from action_dropped carries ``revised_by`` (the check).
+    action_events: list[dict]
+    #: Recomputed over the revised action_events (action/rules.py).
+    attacks: list[dict]
+    rally_outcomes: list[dict]
+    events: list[PositionedEvent]
+    arcs: list[Arc]
+
+
+ACTION_FIX_VERSION = 1
+#: With the fix, the share of `compute_segments`' progress the first
+#: placement fills; the check brings it to FIX_CHECKED, the refit to 1.
+FIX_FIRST_PASS = 0.45
+FIX_CHECKED = 0.5
 
 
 def _in_play_area(court_xy: np.ndarray) -> bool:
@@ -524,28 +553,126 @@ def compute(
 
 def compute_segments(
     segments: Segments, events: Sequence[Mapping], feet: Feet, track: Mapping | None,
-    on_progress: Progress = _unreported,
-) -> CourtPlacement:
+    on_progress: Progress = _unreported, *,
+    fix: bool, analysis: Mapping | None, protected: Collection[str],
+) -> tuple[CourtPlacement, ActionFix | None]:
     """`compute` for a video calibrated once per camera position: each
     segment places the events from its start until the next one's, so no
     arc joins touches seen through two cameras. `on_progress` hears the
     whole video's progress, each segment weighed by its share of the
-    touches. Raises geometry.FitError when any segment's marks cannot fit
-    the floor."""
+    touches (with `fix`: the first placement up to FIX_FIRST_PASS, the
+    check to FIX_CHECKED, placing the changed rallies again to 1). Raises geometry.FitError when any segment's marks cannot fit
+    the floor.
+
+    With `fix`, also the action fix: `events` must be the touches of
+    `analysis` (the analysis result: rallies, action_events and, when the
+    rules ran, action_dropped), and each segment's placed events are
+    rechecked on its own camera — `protected`, the ids the user touched,
+    never revised. Without it the fix is None and the placement exactly
+    what it always was."""
     parts = segments.root
     ends = [s.start for s in parts[1:]] + [float("inf")]
-    shares = [[e for e in events if part.start <= e["time"] < end] for part, end in zip(parts, ends)]
+    shares = [
+        sorted((e for e in events if part.start <= e["time"] < end), key=lambda e: e["time"])
+        for part, end in zip(parts, ends)
+    ]
     total = sum(len(share) for share in shares)
+    first_pass = FIX_FIRST_PASS if fix else 1.0
     placed = []
     before = 0
     for part, share in zip(parts, shares):
         def scaled(f: float, start: int = before, weight: int = len(share)) -> None:
-            on_progress((start + f * weight) / total)
+            on_progress(first_pass * (start + f * weight) / total)
         placed.append(compute(part.calibration, share, feet, track, scaled))
         before += len(share)
-    return {
+    placement: CourtPlacement = {
         "units": "m",
         "court": {"length": geometry.COURT_LENGTH, "width": geometry.COURT_WIDTH},
         "events": [e for p in placed for e in p["events"]],
         "arcs": [a for p in placed for a in p["arcs"]],
     }
+    if not fix:
+        return placement, None
+    if analysis is None:
+        raise ValueError("the action fix needs the analysis")
+    return placement, _action_fix(parts, ends, shares, placed, feet, track, analysis, protected, on_progress)
+
+
+def _action_fix(
+    parts: Sequence[Segment], ends: Sequence[float], shares: Sequence[list[Mapping]],
+    placed: Sequence[CourtPlacement], feet: Feet, track: Mapping | None,
+    analysis: Mapping, protected: Collection[str], on_progress: Progress,
+) -> ActionFix:
+    """Each segment's placed events rechecked on its own camera, mapped back
+    to the analysis' events, and the rallies the check changed placed again —
+    the rest keep their first events and arcs as they are."""
+    # Two touches on one frame share an id: each placed event takes the next
+    # analysis event of its id.
+    sources: defaultdict[str, list[Mapping]] = defaultdict(list)
+    for e in analysis["action_events"]:
+        sources[e["id"]].append(e)
+    dropped = analysis.get("action_dropped") or []
+    action_events: list[dict] = []
+    refits = []
+    for part, end, share, first in zip(parts, ends, shares, placed):
+        rows = []
+        for given, e in zip(share, first["events"]):
+            source = sources[e["id"]].pop(0)
+            scores = {k: source[k] for k in ("score", "rule", "rule_score") if source.get(k) is not None}
+            rows.append({**e, **scores, "_given": given, "_source": source})
+        own_dropped = [d for d in dropped if part.start <= d["time"] < end]
+        revised = recheck.recheck(rows, track, part.calibration, dropped=own_dropped, protected=protected)
+        revived = {d["id"]: d for d in own_dropped}
+        for e in revised:
+            if "_source" not in e:
+                source = {k: v for k, v in revived[e["id"]].items() if k != "rule"}
+                action_events.append(source | {"revised_by": e["revised_by"]})
+            elif "revised_by" in e:
+                action_events.append({**e["_source"], "label": e["label"], "revised_by": e["revised_by"]})
+            else:
+                action_events.append(e["_source"])
+        changed = {
+            rally for rally in {e["rally_id"] for e in [*rows, *revised]}
+            if _labelled(rows, rally) != _labelled(revised, rally)
+        }
+        again = [
+            {**e["_given"], "label": e["label"]} if "_given" in e else {
+                "id": e["id"], "frame": e["frame"], "time": revived[e["id"]]["time"], "label": e["label"],
+                "ball": revived[e["id"]]["xy"], "rally_id": e["rally_id"],
+            }
+            for e in revised if e["rally_id"] in changed
+        ]
+        refits.append((part, first, changed, again))
+    on_progress(FIX_CHECKED)
+
+    # Placing the changed rallies again, each segment weighed by its share.
+    total = sum(len(again) for *_, again in refits)
+    positioned: list[PositionedEvent] = []
+    arcs: list[Arc] = []
+    before = 0
+    for part, first, changed, again in refits:
+        if not changed:
+            positioned += first["events"]
+            arcs += first["arcs"]
+            continue
+        def scaled(f: float, start: int = before, weight: int = len(again)) -> None:
+            on_progress(FIX_CHECKED + (1 - FIX_CHECKED) * (start + f * weight) / total)
+        second = compute(part.calibration, again, feet, track, scaled)
+        before += len(again)
+        positioned += sorted(
+            [e for e in first["events"] if e["rally_id"] not in changed] + second["events"], key=lambda e: e["time"],
+        )
+        arcs += sorted([a for a in first["arcs"] if a["rally_id"] not in changed] + second["arcs"], key=lambda a: a["start"])
+    on_progress(1.0)
+    return {
+        "version": ACTION_FIX_VERSION,
+        "action_events": action_events,
+        "attacks": rules.attacks(analysis["rallies"], action_events),
+        "rally_outcomes": rules.rally_outcomes(analysis["rallies"], action_events),
+        "events": positioned,
+        "arcs": arcs,
+    }
+
+
+def _labelled(events: Sequence[Mapping], rally: int | None) -> list[tuple[str, str | None]]:
+    return [(e["id"], e["label"]) for e in events if e["rally_id"] == rally]
