@@ -227,6 +227,9 @@ class RulePoint(Artifact):
 
 
 RULE_VERSION = 1
+#: The court job's action fix (``yp_video.court.positions.ActionFix``) the
+#: App reads (``ActionFix``): only this version.
+ACTION_FIX_VERSION = 1
 
 
 class LossRule(Artifact):

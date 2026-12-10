@@ -605,7 +605,7 @@ def test_library_bounds_cannot_overlap_neighbor(store):
 MATCH = "0b7e1f2a-5d7c-4a8e-9f3b-2c1d0e9f8a7b"
 
 
-def app_library(b, loss_rule_url=None, **keys):
+def app_library(b, loss_rule_url=None, action_fix_url=None, **keys):
     """What the Worker's admin API returns for a user owning one match."""
     return {
         "matches": [
@@ -615,6 +615,7 @@ def app_library(b, loss_rule_url=None, **keys):
                 "deleted_at": None,
                 "folder_id": None,
                 "loss_rule_url": loss_rule_url,
+                "action_fix_url": action_fix_url,
                 "source_video": {
                     "id": "s",
                     "r2_key": "src.mp4",
@@ -626,6 +627,7 @@ def app_library(b, loss_rule_url=None, **keys):
                     "corrections": "corrections/user/match.json",
                     "reid": None,
                     "rules": None,
+                    "action_fix": None,
                     **keys,
                 },
             }
@@ -642,10 +644,10 @@ def app_library(b, loss_rule_url=None, **keys):
     }
 
 
-def serve_library(monkeypatch, b, loss_rule_url=None, **keys):
+def serve_library(monkeypatch, b, loss_rule_url=None, action_fix_url=None, **keys):
     from yp_video.web.app_review import sources
 
-    monkeypatch.setattr(sources, "library", lambda user: app_library(b, loss_rule_url, **keys))
+    monkeypatch.setattr(sources, "library", lambda user: app_library(b, loss_rule_url, action_fix_url, **keys))
     payloads = {
         "results/user/match/job.json": {**b.result.model_dump(), "match_id": MATCH},
         "corrections/user/match.json": {
@@ -802,6 +804,47 @@ def test_library_source_reads_the_rule_result_the_app_is_handed(monkeypatch):
     serve_library(monkeypatch, b, rules=key)
     lib, row = sources.library_match("user", MATCH)
     assert sources.match_bundle(lib, row)[0].rule is None
+
+
+def action_fix_blob(b, events, version=1):
+    """The court job's ActionFix over ``b``'s rallies: ``events`` revised,
+    attacks and outcomes recomputed over them."""
+    action_events = [
+        {"id": f"f{round(t * 30)}", "label": label, "time": t, "frame": round(t * 30), "visible": True}
+        for label, t in events
+    ]
+    rallies = [r.model_dump() for r in b.result.rallies]
+    return {"version": version, "action_events": action_events,
+            "attacks": rules.attacks(rallies, action_events),
+            "rally_outcomes": rules.rally_outcomes(rallies, action_events),
+            "events": [], "arcs": []}
+
+
+def test_library_source_reads_the_actions_from_the_action_fix_the_app_is_handed(monkeypatch):
+    from yp_video.web.app_review import sources
+
+    b = bundle([("serve", 10), ("receive", 11), ("set", 12), ("spike", 13)])
+    key = f"court/user/{MATCH}/court.action-fix.json"
+    # The fix moved the set and the spike and added the whistle.
+    fix = action_fix_blob(b, [("serve", 10), ("receive", 11), ("set", 12.5), ("spike", 13.5), ("score", 15)])
+    payloads = serve_library(monkeypatch, b, action_fix_url="https://m/fix.json", action_fix=key)
+    payloads[key] = fix
+    lib, row = sources.library_match("user", MATCH)
+    fixed, notes = sources.match_bundle(lib, row)
+    assert notes == []
+    assert [e.time for e in fixed.result.action_events] == [10, 11, 12.5, 13.5, 15]
+    assert fixed.result.attacks[0].model_dump() == fix["attacks"][0]
+    assert [o.model_dump() for o in fixed.result.rally_outcomes] == fix["rally_outcomes"]
+    shown = {c["key"] for c in project(fixed)["actions"]}
+    assert {"12.500", "13.500"} <= shown and not {"12.000", "13.000"} & shown
+    # A version the App does not read: the analysis result, with a note.
+    payloads[key] = {**fix, "version": 2}
+    plain, notes = sources.match_bundle(lib, row)
+    assert [e.time for e in plain.result.action_events] == [10, 11, 12, 13] and "version 2" in notes[0]
+    # Not handed to the App (switch off): the analysis result.
+    serve_library(monkeypatch, b, action_fix=key)
+    lib, row = sources.library_match("user", MATCH)
+    assert sources.match_bundle(lib, row)[0].result.action_events == b.result.action_events
 
 
 def test_the_rule_decides_winners_reasons_and_the_deciding_touch():

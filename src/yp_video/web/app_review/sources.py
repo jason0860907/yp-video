@@ -10,7 +10,7 @@ from botocore.exceptions import ClientError
 from yp_video.config import load_env
 from yp_video.web.r2_client import R2Client, r2_client
 
-from .models import CORRECTIONS_VERSION, IDENTIFICATION_VERSIONS, RULE_VERSION, Bundle
+from .models import ACTION_FIX_VERSION, CORRECTIONS_VERSION, IDENTIFICATION_VERSIONS, RULE_VERSION, Bundle
 
 
 class CustomerArtifacts(R2Client):
@@ -95,8 +95,9 @@ def library_match(user: str, match: str) -> tuple[dict, dict]:
 
 
 def match_bundle(lib: dict, row: dict) -> tuple[Bundle, list[str]]:
-    """The App's inputs for one match: the latest analysis the App shows, the
-    user's corrections, the identification they point at, the loss rule's
+    """The App's inputs for one match: the latest analysis the App shows (its
+    actions, attacks and outcomes those of the action fix when the App is
+    handed one), the user's corrections, the identification they point at, the loss rule's
     result, and the rallies as synced — trims, UUIDs and deletions included.
     Also returns what the App would have silently dropped."""
     keys = row["r2_keys"]
@@ -123,10 +124,22 @@ def match_bundle(lib: dict, row: dict) -> tuple[Bundle, list[str]]:
             f"{RULE_VERSION}, so the user currently sees no rule winners, reasons or deciding touches."
         )
         rule = None
+    # Likewise the action fix (``action_fix_url``): the App then reads all
+    # its actions, attacks and outcomes from it, none from the result.
+    result = customer.read_json(keys["result"])
+    fix = customer.read_json(keys["action_fix"]) if row["action_fix_url"] and keys["action_fix"] else None
+    if fix and fix.get("version") != ACTION_FIX_VERSION:
+        notes.append(
+            f"Action fix is version {fix.get('version')}; the App reads only "
+            f"{ACTION_FIX_VERSION}, so the user currently sees the analysis result's actions."
+        )
+        fix = None
+    if fix:
+        result = {**result, **{k: fix[k] for k in ("action_events", "attacks", "rally_outcomes")}}
     folder = next((f for f in lib["folders"] if f["id"] == row["folder_id"]), None)
     bundle = Bundle.model_validate(
         {
-            "result": customer.read_json(keys["result"]),
+            "result": result,
             "corrections": corrections,
             "rule": rule,
             "library_rallies": [
