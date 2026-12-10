@@ -79,6 +79,14 @@ def test_rule_touched_events_are_not_prelabels():
     assert [e["label"] for e in rows] == ["serve", "score"]
 
 
+def test_events_the_action_fix_revised_are_not_prelabels():
+    bundle = make_bundle()
+    events = bundle.result.action_events
+    events[1] = events[1].model_copy(update={"revised_by": "C2"})
+    _, rows = training.prelabels(bundle)
+    assert [e["label"] for e in rows] == ["serve", "score"]
+
+
 def test_removed_score_drops_only_the_score():
     bundle = make_bundle({"scores": [{"key": "14.000", "removed": True, "tag_ids": []}]})
     _, events = training.prelabels(bundle)
