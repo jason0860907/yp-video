@@ -33,6 +33,8 @@ ENV/
 !tsconfig.json
 # Generated contracts — source of truth (iOS client, yp-spot, web frontend)
 !contracts/*.schema.json
+# Test fixtures
+!tests/fixtures/**/*.json
 
 # Large directories (use git submodule if needed)
 datasets/
