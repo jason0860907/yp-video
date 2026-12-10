@@ -11,9 +11,12 @@ import pytest
 
 from yp_video.action import grammar, spot_pass
 from yp_video.action.predict import SpotInference
+from yp_video.action.segments import event_timeline
 from yp_video.action.spot_pass import (
     RallyOptions,
     SpotOptions,
+    action_timeline,
+    dropped_timeline,
     run_spot_pass,
     write_actions_jsonl,
 )
@@ -109,11 +112,11 @@ def test_grammar_on_applies(checkpoint, tmp_path):
     assert result.action_dropped == [{"video": "v", "events": []}]
 
     # The actions file — what identify picks actors for — holds the filled serve.
-    data = write_actions_jsonl(result, tmp_path / "v_actions.jsonl", video_path=Path("v.mp4"))
-    _, events = read_jsonl(tmp_path / "v_actions.jsonl")
+    write_actions_jsonl(result, tmp_path / "v_actions.jsonl", video_path=Path("v.mp4"))
+    meta, events = read_jsonl(tmp_path / "v_actions.jsonl")
     assert [e["frame"] for e in events] == [320, 360, 400, 450, 500]
     assert events[0] == {"frame": 320, "label": "serve", "xy": [0.25, 0.25], "visible": True}
-    assert data["num_events"] == 5
+    assert meta["num_events"] == 5
 
 
 def test_missing_thresholds_raises(tmp_path):
@@ -179,3 +182,33 @@ def test_partials_are_pre_grammar(checkpoint):
     result = _run(checkpoint, script=script, on_action_events=seen.append)
     assert [e["frame"] for e in seen[-1]] == [360, 400, 450, 500]
     assert [e["frame"] for e in result.actions[0]["events"]] == [320, 360, 400, 450, 500]
+
+
+def test_timelines_carry_the_rules(checkpoint, tmp_path):
+    result = _run(checkpoint)
+    timeline = action_timeline(result)
+    assert timeline[0] == {"id": "f320", "label": "serve", "time": pytest.approx(10.67), "frame": 320,
+                           "xy": [0.25, 0.25], "visible": True, "rule": "serve_fill",
+                           "rule_score": pytest.approx(0.1, abs=1e-3)}
+    assert all("rule" not in e for e in timeline[1:])
+    assert dropped_timeline(result) == []
+    # The annotation path never sees the rule.
+    write_actions_jsonl(result, tmp_path / "v_actions.jsonl", video_path=Path("v.mp4"))
+    _, events = read_jsonl(tmp_path / "v_actions.jsonl")
+    assert "rule" not in events[0]
+
+
+def test_dropped_timeline_carries_the_rule(tmp_path):
+    (tmp_path / "config.json").write_text(json.dumps({"action_fix_rules": {"mid_end_drop": 1.01}}))
+    actions = [{"video": "v", "events": [_ev(330, "serve"), _ev(400, "score", 0.3), _ev(450, "receive")]}]
+    result = _run(tmp_path / "checkpoint_best.pt", actions=actions, frame_scores=_frame_scores({}))
+    assert [(e["id"], e["rule"], e["score"]) for e in dropped_timeline(result)] == [("f400", "mid_end_drop", 0.3)]
+    assert [e["id"] for e in action_timeline(result)] == ["f330", "f450"]
+
+
+def test_grammar_off_timelines_match_the_annotation(tmp_path):
+    result = _run(tmp_path / "checkpoint_best.pt", grammar_on=False)
+    write_actions_jsonl(result, tmp_path / "v_actions.jsonl", video_path=Path("v.mp4"))
+    _, events = read_jsonl(tmp_path / "v_actions.jsonl")
+    assert action_timeline(result) == event_timeline(events, fps=FPS)
+    assert dropped_timeline(result) is None

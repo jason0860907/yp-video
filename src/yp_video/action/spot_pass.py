@@ -300,10 +300,9 @@ def _events_where(records: list[dict], keep: Callable[[float], bool]) -> list[di
     ]
 
 
-def write_actions_jsonl(result: SpotPassResult, output_path: Path, *, video_path: Path) -> dict:
+def write_actions_jsonl(result: SpotPassResult, output_path: Path, *, video_path: Path) -> None:
     """Write the pass's actions as a ``*_actions.jsonl`` (``_meta`` line with
-    ``fps``/``num_frames`` + one event per line) and return the annotation
-    dict it came from, so callers need not read the file back."""
+    ``fps``/``num_frames`` + one event per line)."""
     if result.actions is None:
         raise ValueError("this pass ran no action head")
     data = prelabel.predictions_to_annotation(
@@ -314,18 +313,41 @@ def write_actions_jsonl(result: SpotPassResult, output_path: Path, *, video_path
     )
     meta = {k: v for k, v in data.items() if k != "events"}
     write_jsonl(output_path, meta, data.get("events", []))
-    return data
 
 
-def candidate_timeline(result: SpotPassResult, *, video_path: Path) -> list[dict]:
-    """The pass's ``action_candidates`` as a public ``event_timeline``,
-    normalized exactly like its actions."""
+def action_timeline(result: SpotPassResult) -> list[dict]:
+    """The pass's actions as the public ``event_timeline``, normalized exactly
+    like the actions file, plus the grammar's ``rule`` / ``rule_score`` —
+    which the actions file (an annotation) must never hold."""
+    if result.actions is None:
+        raise ValueError("this pass ran no action head")
+    return _timeline(result.actions, result)
+
+
+def candidate_timeline(result: SpotPassResult) -> list[dict]:
+    """The pass's ``action_candidates`` as a public ``event_timeline``."""
     if result.action_candidates is None:
         raise ValueError("this pass ran no action head")
-    data = prelabel.predictions_to_annotation(
-        result.action_candidates,
-        video_path=video_path,
-        metadata={"fps": result.fps, "num_frames": result.num_frames},
-        checkpoint_path=result.checkpoint,
-    )
-    return event_timeline(data["events"], fps=result.fps)
+    return _timeline(result.action_candidates, result)
+
+
+def dropped_timeline(result: SpotPassResult) -> list[dict] | None:
+    """The actions the grammar dropped as a public ``event_timeline``, each
+    with its ``rule``; None when the grammar did not run."""
+    if result.action_dropped is None:
+        return None
+    return _timeline(result.action_dropped, result)
+
+
+def _timeline(records: list[dict], result: SpotPassResult) -> list[dict]:
+    """``records``' events (yp-spot shape, first record) normalized like
+    ``prelabel.predictions_to_annotation`` and projected by ``event_timeline``,
+    keeping ``rule`` / ``rule_score``."""
+    raw = (records[0].get("events") or []) if records else []
+    events = []
+    for event in raw:
+        item = prelabel.normalize_event(event, num_frames=result.num_frames)
+        if item is not None:
+            events.append(item | {k: event[k] for k in ("rule", "rule_score") if k in event})
+    events.sort(key=lambda e: (e["frame"], e["label"]))
+    return event_timeline(events, fps=result.fps)

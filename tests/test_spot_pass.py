@@ -89,7 +89,7 @@ class JointPassTests(unittest.TestCase):
         self.assertTrue(all(e["score"] >= ACTION_MIN_SCORE for e in result.actions[0]["events"]))
         # Cut to the rally spans like the actions: the 32 s one is dead time.
         self.assertEqual([e["frame"] for e in result.action_candidates[0]["events"]], [360])
-        timeline = candidate_timeline(result, video_path=Path("v.mp4"))
+        timeline = candidate_timeline(result)
         self.assertEqual(
             timeline,
             [{"id": "f360", "label": "block", "time": 12.0, "frame": 360,
@@ -118,12 +118,12 @@ class JointPassTests(unittest.TestCase):
         result, _ = self._run()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "v_actions.jsonl"
-            data = write_actions_jsonl(result, out, video_path=Path("v.mp4"))
+            self.assertIsNone(write_actions_jsonl(result, out, video_path=Path("v.mp4")))
             meta, events = read_jsonl(out)
         self.assertEqual(meta["fps"], FPS)
         self.assertEqual(meta["num_frames"], 3000)
         self.assertEqual([e["frame"] for e in events], [330, 1230, 1545])
-        self.assertEqual(data["num_events"], 3)
+        self.assertEqual(meta["num_events"], 3)
 
 
 class ActionOnlyPassTests(unittest.TestCase):

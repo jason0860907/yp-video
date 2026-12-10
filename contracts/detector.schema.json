@@ -321,11 +321,47 @@
           "type": "boolean"
         },
         "score": {
-          "description": "The action head's confidence in this event",
-          "maximum": 1,
-          "minimum": 0,
-          "title": "Score",
-          "type": "number"
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The action head's confidence in this event. Absent only on an event a volleyball rule filled in (`rule` set): it never passed the head's cut.",
+          "title": "Score"
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The volleyball rule (yp_video.action.grammar) that filled in, relabelled or dropped this event; absent on the head's own events.",
+          "title": "Rule"
+        },
+        "rule_score": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The head's per-frame class score a filled event passed its rule with.",
+          "title": "Rule Score"
         }
       },
       "required": [
@@ -334,8 +370,7 @@
         "time",
         "frame",
         "xy",
-        "visible",
-        "score"
+        "visible"
       ],
       "title": "SegmentEvent",
       "type": "object"
@@ -365,12 +400,28 @@
           "type": "array"
         },
         "action_candidates": {
-          "description": "Time-sorted events the action head spotted below the operating threshold \u2014 every `action_events` event scores at least 0.15, these score less. Display-only: rules and player identification never see them, so no position or id elsewhere points at one. Developer builds use them to lower a video's threshold.",
+          "description": "Time-sorted events the action head spotted below the operating threshold \u2014 every scored `action_events` event scores at least 0.15 (an event a rule filled has no score), these score less. Display-only: rules and player identification never see them, so no position or id elsewhere points at one. Developer builds use them to lower a video's threshold.",
           "items": {
             "$ref": "#/$defs/SegmentEvent"
           },
           "title": "Action Candidates",
           "type": "array"
+        },
+        "action_dropped": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SegmentEvent"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time-sorted events the action head spotted at or above the threshold that a volleyball rule then dropped, each naming its `rule`. Display-only, like `action_candidates`. Absent when the rules did not run (switched off, or a mid-run snapshot).",
+          "title": "Action Dropped"
         },
         "attacks": {
           "description": "Every \u7d44\u7e54\u9032\u653b in the match, timeline order.",

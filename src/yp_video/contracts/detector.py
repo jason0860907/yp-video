@@ -100,7 +100,31 @@ class SegmentEvent(BaseModel):
     visible: bool = Field(
         description="Whether the ball point was seen; false marks an estimated (off-screen or occluded) point",
     )
-    score: float = Field(ge=0, le=1, description="The action head's confidence in this event")
+    score: float | None = Field(
+        default=None, ge=0, le=1,
+        description=(
+            "The action head's confidence in this event. Absent only on an "
+            "event a volleyball rule filled in (`rule` set): it never passed "
+            "the head's cut."
+        ),
+    )
+    rule: str | None = Field(
+        default=None,
+        description=(
+            "The volleyball rule (yp_video.action.grammar) that filled in, "
+            "relabelled or dropped this event; absent on the head's own events."
+        ),
+    )
+    rule_score: float | None = Field(
+        default=None, ge=0, le=1,
+        description="The head's per-frame class score a filled event passed its rule with.",
+    )
+
+    @model_validator(mode="after")
+    def scored_or_ruled(self):
+        if self.score is None and self.rule is None:
+            raise ValueError("an event without a score must name the rule that filled it")
+        return self
 
 
 class Attack(BaseModel):
@@ -205,10 +229,20 @@ class SuccessResult(BaseModel):
     action_candidates: list[SegmentEvent] = Field(
         description=(
             "Time-sorted events the action head spotted below the operating "
-            "threshold — every `action_events` event scores at least 0.15, "
-            "these score less. Display-only: rules and player identification "
-            "never see them, so no position or id elsewhere points at one. "
-            "Developer builds use them to lower a video's threshold."
+            "threshold — every scored `action_events` event scores at least "
+            "0.15 (an event a rule filled has no score), these score less. "
+            "Display-only: rules and player identification never see them, "
+            "so no position or id elsewhere points at one. Developer builds "
+            "use them to lower a video's threshold."
+        ),
+    )
+    action_dropped: list[SegmentEvent] | None = Field(
+        default=None,
+        description=(
+            "Time-sorted events the action head spotted at or above the "
+            "threshold that a volleyball rule then dropped, each naming its "
+            "`rule`. Display-only, like `action_candidates`. Absent when the "
+            "rules did not run (switched off, or a mid-run snapshot)."
         ),
     )
     attacks: list[Attack] = Field(

@@ -49,3 +49,21 @@ def test_filter_events_to_spans_keeps_only_in_span_events() -> None:
     kept = filter_events_to_spans(predictions, [(0.0, 2.0), (20.0, 25.0)], fps=30.0)
     assert [ev["frame"] for ev in kept[0]["events"]] == [30, 600]
     assert kept[0]["video"] == "v"
+
+
+def test_rule_events_carry_their_rule_and_may_lack_a_score() -> None:
+    """A grammar fill never passed the head's cut: it ships its ``rule`` and
+    ``rule_score`` and no ``score``; a relabel keeps its ``score`` too."""
+    events = [
+        {"frame": 30, "label": "serve", "xy": [0.5, 0.5], "visible": True,
+         "rule": "serve_fill", "rule_score": 0.1},
+        {"frame": 60, "label": "net", "xy": [0.5, 0.5], "visible": False,
+         "score": 0.4, "rule": "net_relabel"},
+    ]
+
+    filled, relabelled = event_timeline(events, fps=30.0)
+
+    assert filled == {"id": "f30", "label": "serve", "time": 1.0, "frame": 30, "xy": [0.5, 0.5],
+                      "visible": True, "rule": "serve_fill", "rule_score": 0.1}
+    assert relabelled["score"] == 0.4 and relabelled["rule"] == "net_relabel"
+    assert "rule_score" not in relabelled

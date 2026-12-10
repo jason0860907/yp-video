@@ -44,8 +44,15 @@ def _public(ev: dict | None) -> dict | None:
         "frame": int(frame),
         "xy": ev["xy"],
         "visible": bool(ev["visible"]),
-        "score": float(ev["score"]),
     }
+    # A grammar fill never passed the head's cut, so it has no ``score``;
+    # every fill or relabel names its ``rule``, a fill its ``rule_score``.
+    if "score" in ev:
+        out["score"] = float(ev["score"])
+    if "rule" in ev:
+        out["rule"] = str(ev["rule"])
+    if "rule_score" in ev:
+        out["rule_score"] = float(ev["rule_score"])
     return out
 
 
@@ -88,8 +95,8 @@ def pad_and_merge_spans(
 
 
 def event_timeline(events: Sequence[dict], *, fps: float) -> list[dict]:
-    """Flat ``[{id, label, time, frame, xy, visible, score}]`` of every spotted event,
-    seconds-based and time sorted.
+    """Flat ``[{id, label, time, frame, xy, visible, score?, rule?, rule_score?}]``
+    of every spotted event, seconds-based and time sorted.
 
     Carries *all* labels — serve / receive / set / spike / block / score. This
     is the whole action payload of a result: the client projects clips, touch
