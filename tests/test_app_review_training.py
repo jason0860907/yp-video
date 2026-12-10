@@ -13,8 +13,8 @@ from yp_video.web.app_review import training
 from yp_video.web.app_review.models import Bundle
 
 
-def make_bundle(corrections=None):
-    events = [
+def make_bundle(corrections=None, events=None):
+    events = events or [
         {"id": "f300", "label": "serve", "time": 10.0, "frame": 300, "visible": True,
          "xy": [0.1, 0.5], "score": 0.9},
         {"id": "f330", "label": "receive", "time": 11.0, "frame": 330, "visible": True,
@@ -53,6 +53,30 @@ def test_prelabels_apply_user_corrections():
     assert rallies == [{"start": 9.0, "end": 15.0, "label": "rally", "winner": "far"}]
     assert [e["label"] for e in events] == ["serve", "score"]
     assert events[1] == {"frame": 420, "label": "score", "xy": [0.5, 0.7], "visible": False, "score": 0.7}
+
+
+def test_relabelled_events_keep_their_score_and_are_not_prelabels():
+    # receive_relabel keeps the head's score on the event and adds the rule.
+    events = [
+        {"id": "f300", "label": "serve", "time": 10.0, "frame": 300, "visible": True,
+         "xy": [0.1, 0.5], "score": 0.9},
+        {"id": "f330", "label": "receive", "time": 11.0, "frame": 330, "visible": True,
+         "xy": [0.6, 0.4], "score": 0.8, "rule": "receive_relabel"},
+        {"id": "f420", "label": "score", "time": 14.0, "frame": 420, "visible": False,
+         "xy": [0.5, 0.7], "score": 0.7},
+    ]
+    bundle = make_bundle(events=events)
+    assert bundle.result.action_events[1].model_extra["score"] == 0.8
+    _, rows = training.prelabels(bundle)
+    assert [e["frame"] for e in rows] == [300, 420]
+
+
+def test_rule_touched_events_are_not_prelabels():
+    bundle = make_bundle()
+    events = bundle.result.action_events
+    events[1] = events[1].model_copy(update={"rule": "serve_receive"})
+    _, rows = training.prelabels(bundle)
+    assert [e["label"] for e in rows] == ["serve", "score"]
 
 
 def test_removed_score_drops_only_the_score():

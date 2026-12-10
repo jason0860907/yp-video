@@ -78,6 +78,9 @@ def prelabels(bundle: Bundle) -> tuple[list[dict], list[dict]]:
     removed_scores = {c.key for c in corrections.scores if c.removed} if corrections else set()
 
     def kept(event: Event) -> bool:
+        # Events the volleyball rules added or relabelled are not model or human labels.
+        if "rule" in (event.model_extra or {}):
+            return False
         removed = removed_scores if ends_rally(event) else removed_actions
         return clip_key(event) not in removed
 
