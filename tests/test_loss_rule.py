@@ -517,6 +517,28 @@ def test_judge_leaves_a_camera_position_with_one_end_placed_unjudged():
     assert got[1]["winner"] == "far"
 
 
+def test_judge_reads_a_turned_flight_as_one():
+    # Rally 2's ace split where the ball turned (positions.py C4): the
+    # first arc stays on the server's side, the turn takes it on over —
+    # both on to the touch after, listed in any order.
+    analysis, court, rallies = blobs()
+    expected = loss_rule.judge(analysis, court, None, rallies)
+    court = copy.deepcopy(court)
+    serve = court["arcs"][1]
+    serve |= {"end": 11.4, "to": "f400", "points": [[17.0, 4.0, 2.5], [12.0, 4.0, 3.0]]}
+    turn = serve | {"start": 11.4, "end": 12.0, "turn": True, "points": [[12.0, 4.0, 3.0], [4.0, 4.0, 0.2]]}
+    court["arcs"].insert(0, turn)
+    assert loss_rule.judge(analysis, court, None, rallies) == expected
+
+
+def test_a_turn_with_no_flight_before_it_is_ignored():
+    analysis, court, rallies = blobs()
+    expected = loss_rule.judge(analysis, court, None, rallies)
+    court = copy.deepcopy(court)
+    court["arcs"].append(court["arcs"][1] | {"from": "f999", "start": 11.4, "turn": True})
+    assert loss_rule.judge(analysis, court, None, rallies) == expected
+
+
 def test_judge_rejects_an_unreadable_blob():
     analysis, court, rallies = blobs()
     with pytest.raises(InvalidInputError):

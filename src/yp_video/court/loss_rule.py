@@ -258,12 +258,19 @@ class _Arc:
         if self.ok:
             self.v = [(p1[i] - p0[i]) / d for i in range(3)]
             self.v[2] += G * d / 2
-        left = p0[0] < NET_X
+        self.left = p0[0] < NET_X
+        self.frm_pt, self.to_pt, self.start_x = self._seen_from(p0), self._seen_from(p1), p0[0]
+        self.turned: _Arc | None = None
 
-        def seen_from(p):
-            return ((COURT - p[1]) if left else p[1], (p[0] - NET_X) if left else (NET_X - p[0]))
+    def _seen_from(self, p):
+        return ((COURT - p[1]) if self.left else p[1], (p[0] - NET_X) if self.left else (NET_X - p[0]))
 
-        self.frm_pt, self.to_pt, self.start_x = seen_from(p0), seen_from(p1), p0[0]
+    def continue_with(self, turn: Mapping) -> None:
+        """The flight after it turned (a `turn` arc, positions.py C4): the
+        same flight, ending where the turn's arc does."""
+        after = _Arc(turn)
+        self.to, self.to_pt = after.to, self._seen_from(after.points[-1])
+        self.turned = after if after.ok else None
 
     def speed(self) -> float:
         return math.sqrt(sum(c * c for c in self.v)) * 3.6
@@ -271,15 +278,22 @@ class _Arc:
     def net_clearance(self, net_h: float) -> float | None:
         p0, last = self.points[0], self.points[-1]
         if (p0[0] - NET_X) * (last[0] - NET_X) >= 0 or self.v[0] == 0:
-            return None
+            return self.turned.net_clearance(net_h) if self.turned is not None else None
         t = (NET_X - p0[0]) / self.v[0]
         return p0[2] + self.v[2] * t - G * t * t / 2 - net_h
 
 
 def _flights(court: Mapping, events: Sequence[Mapping], segments: Sequence[Mapping]) -> dict[str, dict]:
-    """Each event's flight by event id: the first arc struck from it."""
+    """Each event's flight by event id: the first arc struck from it, and
+    the `turn` arcs after it."""
     kinds = {e["id"]: e["label"] for e in events}
-    arcs = [a for a in (_Arc(a) for a in court["arcs"]) if a.ok]
+    read: list[_Arc] = []
+    for raw in sorted(court["arcs"], key=lambda a: a["start"]):
+        if not raw.get("turn"):
+            read.append(_Arc(raw))
+        elif read and read[-1].frm == raw["from"]:
+            read[-1].continue_with(raw)
+    arcs = [a for a in read if a.ok]
     fl: dict[str, dict] = {}
     for a in arcs:
         if a.frm in fl or a.frm not in kinds:

@@ -11,8 +11,9 @@ calibrated again wherever its camera moved). Pure — no file is read here.
 
 `compute_segments(fix=True)` also hands back the action fix: the actions as
 the trajectory's second check (court/recheck.py) revised them, and the
-rallies it changed placed again. The court placement itself is never
-revised — the fix is a file of its own.
+rallies it changed placed again — with the flights no arc fits split where
+the ball turned (C4: a touch nobody labelled, drawn but never an action).
+The court placement itself is never revised — the fix is a file of its own.
 
 A position that cannot be real is left out rather than drawn: feet past the
 free zone, or a contact higher than anyone reaches, is a failed projection —
@@ -55,6 +56,10 @@ MIN_LINE_OFFSET_M = 1.0
 
 #: Points sampled along each arc.
 ARC_SAMPLES = 16
+#: A turn this close before the next touch is that touch, seconds.
+TURN_BEFORE_NEXT_S = 0.2
+#: An arc crossing the net's plane this far under its top went through it.
+UNDER_NET_M = 0.1
 #: Windows after a touch the ball's own flight is fitted over, seconds: a
 #: window past where the ball was touched again takes in a second flight,
 #: one too short sees too little of the first.
@@ -155,6 +160,9 @@ Arc = TypedDict(
         #: A flight followed from its touch alone: seen up to this second,
         #: extrapolated after it.
         "seen_until": NotRequired[float],
+        #: The flight of `from` after it turned (C4, the action fix only):
+        #: continues the arc before it, the touch that turned it unlabelled.
+        "turn": NotRequired[bool],
     },
 )
 
@@ -305,11 +313,15 @@ def _flights(
     joinable, or none following within MAX_FLIGHT_S — still gets the flight
     seen after it (`_open_flight`).
 
+    A turn point among `events` (`compute`'s `turns`) is a touch to the fit,
+    but its arcs are its touch's: `_ends`.
+
     `on_progress` hears each chain fitted, then each touch looked at for an
     open flight: the units of work, in order.
     """
     rng = np.random.default_rng(0)
     arcs: list[Arc] = []
+    sent: set[str] = set()
     runs = _runs(events)
     open_flights = cam is not None and track is not None
     total = len(runs) + (len(events) if open_flights else 0)
@@ -347,12 +359,12 @@ def _flights(
                 {"source": "ball", "frames": frames, "rmse": round(rmse, 4)}
                 if frames >= trajectory.MIN_FRAMES else {"source": "touches"}
             )
+            sent.add(a["id"])
             arcs.append({
                 "rally_id": a["rally_id"],
                 # The touch that sent the ball — what the flight is coloured by.
                 "label": a["label"],
-                "from": a["id"],
-                "to": b["id"],
+                **_ends(a, b),
                 # When the ball was really touched: the spotted time, moved
                 # by the fit (at most trajectory.TOUCH_SLACK_S).
                 "start": round(start, 3),
@@ -362,7 +374,6 @@ def _flights(
             })
         advance()
     if open_flights:
-        sent = {arc["from"] for arc in arcs}
         for a, b in zip(events, [*events[1:], None]):
             # A landing sends nothing: what follows it is a bounce.
             if a["id"] not in sent and a["ball_3d"] is not None and a["rally_id"] is not None and a["label"] not in END_LABELS:
@@ -374,6 +385,14 @@ def _flights(
             advance()
         arcs.sort(key=lambda arc: arc["start"])
     return arcs
+
+
+def _ends(a: Mapping, b: Mapping | None) -> dict:
+    """The arc from a to b's `from` and `to`: the touches. A turn point
+    stands for the touch whose flight it splits — the arc from it is a
+    `turn`, the one into it goes on to the touch after."""
+    ends = {"from": a.get("turn_of", a["id"]), "to": b.get("next", b["id"]) if b is not None else None}
+    return ends | {"turn": True} if "turn_of" in a else ends
 
 
 def _open_flight(
@@ -399,9 +418,8 @@ def _open_flight(
     return {
         "rally_id": a["rally_id"],
         "label": a["label"],
-        "from": a["id"],
-        # None when nothing followed within MAX_FLIGHT_S.
-        "to": b["id"] if b is not None else None,
+        # `to` None when nothing followed within MAX_FLIGHT_S.
+        **_ends(a, b),
         "start": round(a["time"], 3),
         "end": round(a["time"] + end, 3),
         "points": [[round(float(v), 2) for v in p] for p in camera.arc(pa, pb, end, ARC_SAMPLES)],
@@ -472,7 +490,7 @@ def calibration_summary(calibration: Calibration) -> dict:
 
 def compute(
     calibration: Calibration, events: Sequence[Mapping], feet: Feet, track: Mapping | None,
-    on_progress: Progress = _unreported,
+    on_progress: Progress = _unreported, *, turns: Sequence[Mapping] = (),
 ) -> CourtPlacement:
     """Place every event on the court.
 
@@ -481,8 +499,10 @@ def compute(
     rally. `feet`: event id → the actor's feet in the image, or the reason
     there are none (absent: no detection). `track`: the video's ball track
     (ball/track.py), None when the ball was not detected. `on_progress`:
-    how much is done as the flights are fitted. Raises geometry.FitError
-    when the marks cannot fit the floor.
+    how much is done as the flights are fitted. `turns`: where the flight
+    after a touch turned before the next one (`_turns`) — each splits that
+    flight in two at its ball point, and is no event. Raises
+    geometry.FitError when the marks cannot fit the floor.
     """
     to_court = np.array(geometry.fit(calibration.points).image_to_court)
     try:
@@ -523,6 +543,16 @@ def compute(
         for k, e in enumerate(placed)
     ]
 
+    labels = {e["id"]: e["label"] for e in placed}
+    placed = sorted(placed + [
+        {
+            "id": f"turn:{t['after']}", "turn_of": t["after"], "next": t["before"], "frame": t["frame"],
+            "time": t["time"], "rally_id": t["rally_id"], "label": labels[t["after"]], "foot": None,
+            "court_xy": None, "ball_3d": np.array(t["ball_3d"], dtype=np.float64), "reason": None,
+        }
+        for t in turns
+    ], key=lambda e: e["time"])
+
     length, width = geometry.COURT_LENGTH, geometry.COURT_WIDTH
 
     def out(e: dict) -> PositionedEvent:
@@ -546,7 +576,7 @@ def compute(
     return {
         "units": "m",
         "court": {"length": length, "width": width},
-        "events": [out(e) for e in placed],
+        "events": [out(e) for e in placed if "turn_of" not in e],
         "arcs": arcs,
     }
 
@@ -568,8 +598,9 @@ def compute_segments(
     `analysis` (the analysis result: rallies, action_events and, when the
     rules ran, action_dropped), and each segment's placed events are
     rechecked on its own camera — `protected`, the ids the user touched,
-    never revised. Without it the fix is None and the placement exactly
-    what it always was."""
+    never revised — and its flights no arc fits split where the ball turned
+    (`_turns`). Without it the fix is None and the placement exactly what it
+    always was."""
     parts = segments.root
     ends = [s.start for s in parts[1:]] + [float("inf")]
     shares = [
@@ -604,8 +635,9 @@ def _action_fix(
     analysis: Mapping, protected: Collection[str], on_progress: Progress,
 ) -> ActionFix:
     """Each segment's placed events rechecked on its own camera, mapped back
-    to the analysis' events, and the rallies the check changed placed again —
-    the rest keep their first events and arcs as they are."""
+    to the analysis' events, and the rallies the check changed or a flight
+    turned in placed again — the rest keep their first events and arcs as
+    they are."""
     # Two touches on one frame share an id: each placed event takes the next
     # analysis event of its id.
     sources: defaultdict[str, list[Mapping]] = defaultdict(list)
@@ -635,6 +667,11 @@ def _action_fix(
             rally for rally in {e["rally_id"] for e in [*rows, *revised]}
             if _labelled(rows, rally) != _labelled(revised, rally)
         }
+        # A turn stands while its two touches still follow one another.
+        ids = [e["id"] for e in revised]
+        follows = set(zip(ids, ids[1:]))
+        turns = [t for t in _turns(first, part.calibration, track) if (t["after"], t["before"]) in follows]
+        changed |= {t["rally_id"] for t in turns}
         again = [
             {**e["_given"], "label": e["label"]} if "_given" in e else {
                 "id": e["id"], "frame": e["frame"], "time": revived[e["id"]]["time"], "label": e["label"],
@@ -642,22 +679,22 @@ def _action_fix(
             }
             for e in revised if e["rally_id"] in changed
         ]
-        refits.append((part, first, changed, again))
+        refits.append((part, first, changed, again, turns))
     on_progress(FIX_CHECKED)
 
     # Placing the changed rallies again, each segment weighed by its share.
-    total = sum(len(again) for *_, again in refits)
+    total = sum(len(again) for *_, again, _ in refits)
     positioned: list[PositionedEvent] = []
     arcs: list[Arc] = []
     before = 0
-    for part, first, changed, again in refits:
+    for part, first, changed, again, turns in refits:
         if not changed:
             positioned += first["events"]
             arcs += first["arcs"]
             continue
         def scaled(f: float, start: int = before, weight: int = len(again)) -> None:
             on_progress(FIX_CHECKED + (1 - FIX_CHECKED) * (start + f * weight) / total)
-        second = compute(part.calibration, again, feet, track, scaled)
+        second = compute(part.calibration, again, feet, track, scaled, turns=turns)
         before += len(again)
         positioned += sorted(
             [e for e in first["events"] if e["rally_id"] not in changed] + second["events"], key=lambda e: e["time"],
@@ -672,6 +709,64 @@ def _action_fix(
         "events": positioned,
         "arcs": arcs,
     }
+
+
+def _turns(placement: CourtPlacement, calibration: Calibration, track: Mapping | None) -> list[dict]:
+    """C4: where the ball turned between two consecutive touches of a rally
+    at most MAX_FLIGHT_S apart that no arc fits — none joins them, no ball
+    was seen on it, or it went through the net under its tape (a net
+    contact's own flight aside): the end of the ball's own flight from the
+    first touch (`own_flight`), when that is TURN_BEFORE_NEXT_S or more
+    before the next one. Something unlabelled touched the ball there; the
+    turn only anchors the flight, it is never an action.
+
+    Each `{after, before, frame, time, rally_id, ball_3d}` — the touches
+    around it and the ball there."""
+    if track is None:
+        return []
+    try:
+        cam = camera.solve(calibration)
+    except camera.CameraError:
+        return []
+    aspect = calibration.frame_size[0] / calibration.frame_size[1]
+    fps = float(track["fps"])
+    rng = np.random.default_rng(0)
+    arcs = {(arc["from"], arc["to"]): arc for arc in placement["arcs"]}
+    events = placement["events"]
+    turns = []
+    for a, b in zip(events, events[1:]):
+        if (
+            a["rally_id"] is None or a["rally_id"] != b["rally_id"] or a["label"] in END_LABELS
+            or not 0 < b["time"] - a["time"] <= MAX_FLIGHT_S
+        ):
+            continue
+        arc = arcs.get((a["id"], b["id"]))
+        if arc is not None and arc["source"] != "touches" and not (
+            NET_LABEL not in (a["label"], b["label"]) and _under_net(arc, calibration.net_height_m)
+        ):
+            continue
+        flight = own_flight(cam, aspect, track, a, b["time"] - a["time"], rng)
+        if flight is None or b["time"] - (a["time"] + flight.last) < TURN_BEFORE_NEXT_S:
+            continue
+        time = a["time"] + flight.last
+        turns.append({
+            "after": a["id"], "before": b["id"], "frame": round(time * fps), "time": time, "rally_id": a["rally_id"],
+            "ball_3d": [float(v) for v in flight.at(np.array([flight.last]))[0]],
+        })
+    return turns
+
+
+def _under_net(arc: Mapping, net_top: float) -> bool:
+    """Whether the arc crosses the net's plane more than UNDER_NET_M under
+    its top."""
+    p = np.array(arc["points"], dtype=np.float64)
+    half = geometry.COURT_LENGTH / 2
+    for p0, p1 in zip(p, p[1:]):
+        if (p0[0] - half) * (p1[0] - half) < 0:
+            u = (p0[0] - half) / (p0[0] - p1[0])
+            if p0[2] + u * (p1[2] - p0[2]) < net_top - UNDER_NET_M:
+                return True
+    return False
 
 
 def _labelled(events: Sequence[Mapping], rally: int | None) -> list[tuple[str, str | None]]:

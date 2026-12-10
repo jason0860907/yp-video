@@ -675,3 +675,114 @@ def test_fix_progress_runs_through_the_check_and_the_refit():
     fractions = [f for f in reported if f != "check"]
     assert fractions == sorted(fractions) and fractions[-1] == 1.0
     assert positions.FIX_CHECKED in fractions and any(positions.FIX_CHECKED < f < 1.0 for f in fractions)
+
+
+# ── compute_segments: C4, where the ball turned ──────────────────────────
+
+def _turned(t, turn_s=0.5):
+    """A receive from (3, 3, 1) that something unlabelled turns at `turn_s`:
+    two gravity paths, the second leaving where the first was."""
+    g = np.array([0, 0, -9.81])
+    p0, v0, v1 = np.array([3.0, 3.0, 1.0]), np.array([6.0, 1.0, 6.0]), np.array([-2.0, 1.0, 4.0])
+    turn = p0 + v0 * turn_s + 0.5 * g * turn_s**2
+    t = np.asarray(t, float)[:, None]
+    return np.where(t <= turn_s, p0 + v0 * t + 0.5 * g * t**2, turn + v1 * (t - turn_s) + 0.5 * g * (t - turn_s) ** 2)
+
+
+def _turn_inputs(see, next_frame):
+    """A receive at frame 30 and the set at `next_frame`, where the turned
+    ball got to; the ball boxed on every frame between."""
+    touches = [(30, "receive", _turned([0.0])[0], 0.9), (next_frame, "set", _turned([(next_frame - 30) / 30])[0], 0.8)]
+    analysis, events, feet = _fix_inputs(see, touches, FIX_RALLIES[:1])
+    track = {"fps": 30.0, "frames": {
+        str(f): [[*see(p), 0.9]] for f, p in zip(range(31, next_frame), _turned([(f - 30) / 30 for f in range(31, next_frame)]))
+    }}
+    return analysis, events, feet, track
+
+
+def test_fix_splits_a_flight_where_the_ball_turned():
+    see = _pinhole()
+    analysis, events, feet, track = _turn_inputs(see, 75)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    placement, fix = positions.compute_segments(
+        segments, events, feet, track, fix=True, analysis=analysis, protected=(),
+    )
+    # One gravity path cannot join the two touches through the turn.
+    (arc,) = placement["arcs"]
+    assert arc["source"] == "touches"
+    # The fix splits it at the turn: both arcs the receive's, the second a turn.
+    first, second = fix["arcs"]
+    assert (first["from"], first["to"], "turn" in first) == ("f30", "f75", False)
+    assert (second["from"], second["to"], second["turn"]) == ("f30", "f75", True)
+    assert first["source"] == second["source"] == "ball"
+    assert first["end"] == pytest.approx(1.5, abs=0.05) and second["start"] == pytest.approx(1.5, abs=0.05)
+    assert second["points"][0] == pytest.approx(_turned([0.5])[0], abs=0.1)
+    # The turn is no event: the actions and their places stand.
+    assert fix["action_events"] == analysis["action_events"]
+    assert [e["id"] for e in fix["events"]] == ["f30", "f75"]
+    # In time order, as the loss rule reads a turn after its flight.
+    assert [a["start"] for a in fix["arcs"]] == sorted(a["start"] for a in fix["arcs"])
+
+
+def test_fix_splits_a_pair_no_flight_joins_where_the_ball_turned():
+    see = _pinhole()
+    analysis, events, feet, track = _turn_inputs(see, 75)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    plausible = trajectory.plausible
+    # No ball flies 1.3 s or longer here: no gravity path joins the receive
+    # and the set (1.5 s), nor does the receive's open flight reach the floor.
+    with patch.object(trajectory, "plausible", lambda pa, pb, d: d < 1.3 and plausible(pa, pb, d)):
+        placement, fix = positions.compute_segments(
+            segments, events, feet, track, fix=True, analysis=analysis, protected=(),
+        )
+    assert placement["arcs"] == []
+    first, second = fix["arcs"]
+    assert (first["from"], first["to"], "turn" in first) == ("f30", "f75", False)
+    assert (second["from"], second["to"], second["turn"]) == ("f30", "f75", True)
+    assert second["start"] == pytest.approx(1.5, abs=0.05)
+    assert fix["action_events"] == analysis["action_events"]
+    assert [e["id"] for e in fix["events"]] == ["f30", "f75"]
+
+
+def test_fix_no_turn_past_the_longest_flight():
+    see = _pinhole()
+    analysis, events, feet, track = _turn_inputs(see, 75)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    with patch.object(positions, "MAX_FLIGHT_S", 1.4):
+        placement, fix = positions.compute_segments(
+            segments, events, feet, track, fix=True, analysis=analysis, protected=(),
+        )
+    assert not any(a.get("turn") for a in fix["arcs"])
+
+
+def test_fix_turn_right_before_the_next_touch_is_that_touch():
+    see = _pinhole()
+    # The set 1/6 s after the turn: the ball turned at the set itself.
+    analysis, events, feet, track = _turn_inputs(see, 50)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    placement, fix = positions.compute_segments(
+        segments, events, feet, track, fix=True, analysis=analysis, protected=(),
+    )
+    assert fix["arcs"] == placement["arcs"]
+    assert not any(a.get("turn") for a in fix["arcs"])
+
+
+def test_an_arc_under_the_net_tape_went_through_the_net():
+    over = {"points": [[8.0, 4.0, 2.5], [10.0, 4.0, 2.9]]}
+    under = {"points": [[8.0, 4.0, 1.0], [10.0, 4.0, 2.0]]}
+    same_side = {"points": [[2.0, 4.0, 0.5], [8.0, 4.0, 0.5]]}
+    assert [positions._under_net(a, 2.43) for a in (over, under, same_side)] == [False, True, False]
+
+
+def test_a_net_contacts_own_flight_under_the_tape_is_no_turn():
+    see = _pinhole()
+    calibration = _calibration(see)
+    under = {"from": "f30", "to": "f45", "source": "ball", "points": [[8.0, 4.0, 1.0], [10.0, 4.0, 2.0]]}
+    events = [
+        {"id": "f30", "rally_id": 1, "label": "spike", "time": 1.0, "frame": 30, "ball_3d": [8.0, 4.0, 1.0], "ball_image": None},
+        {"id": "f45", "rally_id": 1, "label": "net", "time": 1.5, "frame": 45, "ball_3d": [9.0, 4.0, 1.5], "ball_image": None},
+    ]
+    placement = {"events": events, "arcs": [under]}
+    with patch.object(positions, "own_flight") as flight:
+        assert positions._turns(placement, calibration, NO_BALL) == []
+    flight.assert_not_called()
