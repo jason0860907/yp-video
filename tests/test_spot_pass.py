@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from yp_video.action import spot_pass
+from yp_video.action.predict import SpotInference
 from yp_video.action.spot_pass import (
     RallyOptions,
     SpotOptions,
@@ -53,7 +54,7 @@ def _fake_inference(*, on_events_script=None, predictions=None):
         if kwargs.get("on_events") is not None:
             for task, events in on_events_script or []:
                 kwargs["on_events"](task, events)
-        return {task: (predictions or {}).get(task, []) for task in kwargs["tasks"]}
+        return SpotInference({task: (predictions or {}).get(task, []) for task in kwargs["tasks"]}, {})
 
     return fake, calls
 
@@ -70,7 +71,7 @@ class JointPassTests(unittest.TestCase):
         ):
             result = run_spot_pass(
                 "v.mp4", checkpoint=Path("ckpt.pt"), tasks=("rally", "action"),
-                rally=RALLY, spot=SPOT, rally_pad_s=2.0, **overrides,
+                rally=RALLY, spot=SPOT, rally_pad_s=2.0, grammar=False, **overrides,
             )
         return result, calls
 
@@ -134,7 +135,7 @@ class ActionOnlyPassTests(unittest.TestCase):
         ):
             result = run_spot_pass(
                 "v.mp4", checkpoint=Path("ckpt.pt"), tasks=("action",),
-                rally=RALLY, spot=SPOT, rally_pad_s=2.0,
+                rally=RALLY, spot=SPOT, rally_pad_s=2.0, grammar=False,
                 rallies=[{"start": 10.0, "end": 20.0}, {"start": 40.0, "end": 50.0}],
             )
         self.assertEqual(calls[0]["segments"], [(8.0, 22.0), (38.0, 52.0)])
@@ -146,13 +147,13 @@ class ActionOnlyPassTests(unittest.TestCase):
     def test_invalid_task_sets_are_rejected(self):
         with mock.patch.object(spot_pass, "probe_video_metadata", return_value=META):
             with self.assertRaises(ValueError):
-                run_spot_pass("v.mp4", checkpoint=Path("c.pt"), tasks=(), rally=RALLY, spot=SPOT, rally_pad_s=2.0)
+                run_spot_pass("v.mp4", checkpoint=Path("c.pt"), tasks=(), rally=RALLY, spot=SPOT, rally_pad_s=2.0, grammar=False)
             with self.assertRaises(ValueError):
-                run_spot_pass("v.mp4", checkpoint=Path("c.pt"), tasks=("winner",), rally=RALLY, spot=SPOT, rally_pad_s=2.0)
+                run_spot_pass("v.mp4", checkpoint=Path("c.pt"), tasks=("winner",), rally=RALLY, spot=SPOT, rally_pad_s=2.0, grammar=False)
             with self.assertRaises(ValueError):
                 run_spot_pass(
                     "v.mp4", checkpoint=Path("c.pt"), tasks=("rally", "action"),
-                    rally=RALLY, spot=SPOT, rally_pad_s=2.0, rallies=[{"start": 1.0, "end": 9.0}],
+                    rally=RALLY, spot=SPOT, rally_pad_s=2.0, grammar=False, rallies=[{"start": 1.0, "end": 9.0}],
                 )
 
 

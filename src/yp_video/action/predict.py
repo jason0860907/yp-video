@@ -19,6 +19,9 @@ import tempfile
 from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
 
 from yp_video.action import prelabel
 from yp_video.config import SPOT_DIR
@@ -38,6 +41,15 @@ class SpotInferenceError(RuntimeError):
     Callers that want graceful degradation (e.g. omit highlight data when
     action spotting fails) should catch this and continue rather than aborting.
     """
+
+
+class SpotInference(NamedTuple):
+    #: ``{task: predictions}``, yp-spot records with native frame numbers.
+    predictions: dict[str, list[dict]]
+    #: ``{task: arrays}`` from ``<task>_frame_scores.npz`` (``labels``,
+    #: ``scores``, ``xy``, ``visible``, ``stride``) for each point head that
+    #: has ball heads; row ``i`` is native frame ``i * stride``.
+    frame_scores: dict[str, dict[str, np.ndarray]]
 
 
 def _spot_progress_ratio(line: str) -> float | None:
@@ -91,9 +103,10 @@ def run_spot_inference(
     segments: Sequence[tuple[float, float]] | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_events: Callable[[str, list[dict]], None] | None = None,
-) -> dict[str, list[dict]]:
+) -> SpotInference:
     """Run one yp-spot inference subprocess — one decode pass over the video
-    for every head in ``tasks`` — and return ``{task: predictions}``.
+    for every head in ``tasks`` — and return its predictions and per-frame
+    scores, read out of the temporary save dir before it goes.
 
     Streams stdout so progress ticks surface live; merges stderr in so a
     single reader can't deadlock and the error tail is captured too. yp-spot
@@ -207,4 +220,13 @@ def run_spot_inference(
             raise SpotInferenceError(
                 f"yp-spot produced no predictions for {missing} under {save_dir}"
             )
-        return {task: prelabel.load_predictions(path) for task, path in pred_files.items()}
+        frame_scores = {}
+        for task, path in pred_files.items():
+            scores_file = path.parent / f"{task}_frame_scores.npz"
+            if scores_file.exists():
+                with np.load(scores_file) as npz:
+                    frame_scores[task] = {key: npz[key] for key in npz.files}
+        return SpotInference(
+            {task: prelabel.load_predictions(path) for task, path in pred_files.items()},
+            frame_scores,
+        )

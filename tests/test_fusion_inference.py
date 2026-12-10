@@ -268,6 +268,7 @@ class SpotStageTests(unittest.TestCase):
             rallies=[{"start": 0.0, "end": 3.0}] if "rally" in tasks else None,
             actions=[{"events": []}],
             action_candidates=[{"events": []}],
+            action_dropped=None,
         )
         saved = [{"rally_id": 1, "start": 1.0, "end": 4.0, "label": "rally", "winner": None}]
         with (
@@ -294,6 +295,8 @@ class SpotStageTests(unittest.TestCase):
         kwargs, _saved, out = self._run(("rally", "action"))
         self.assertEqual(kwargs["tasks"], ("rally", "action"))
         self.assertIsNone(kwargs["rallies"])
+        # Pre-annotations stay raw model output: no grammar (D6).
+        self.assertIs(kwargs["grammar"], False)
         self.assertEqual(out["rallies"], 1)
 
     def test_the_rally_pre_annotation_names_its_cut_by_filename(self):

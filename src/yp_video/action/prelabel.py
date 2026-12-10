@@ -272,9 +272,6 @@ def normalize_event(event: dict, *, num_frames: int) -> dict | None:
     label = str(event.get("label", "")).lower()
     if label not in ACTION_LABELS:
         return None
-    score = float(event["score"])
-    if not math.isfinite(score):
-        raise ValueError(f"Non-finite action score at frame {event.get('frame')}: {score}")
     frame = int(round(_finite_float(event.get("frame"), default=0)))
     if num_frames > 0:
         frame = max(0, min(frame, num_frames - 1))
@@ -286,13 +283,20 @@ def normalize_event(event: dict, *, num_frames: int) -> dict | None:
     # The side / jump heads' predictions stay out: a saved annotation keeps
     # every field it loaded, so a model guess would land in the human store
     # as a hand-set value and override the touch-order rules in training.
-    return {
+    out = {
         "frame": frame,
         "label": label,
         "xy": [round(x, 4), round(y, 4)],
         "visible": bool(event["visible"]),
-        "score": round(score, 4),
     }
+    # An event the volleyball grammar filled (``rule``) never passed the
+    # head's cut and so has no score; every model event must.
+    if "score" in event or "rule" not in event:
+        score = float(event["score"])
+        if not math.isfinite(score):
+            raise ValueError(f"Non-finite action score at frame {event.get('frame')}: {score}")
+        out["score"] = round(score, 4)
+    return out
 
 
 def predictions_to_annotation(

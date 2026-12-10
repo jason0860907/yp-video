@@ -10,18 +10,27 @@ whole video and the action events are cut to the padded rally spans
 afterwards. A pass that runs the action head alone (re-scoring actions
 against rallies already known) hands those spans to yp-spot up front, so
 dead time is never decoded.
+
+With ``grammar`` on, the volleyball rules (``yp_video.action.grammar``) then
+correct the actions over the pass's rallies, using the action head's
+per-frame scores and the checkpoint package's ``action_fix_rules``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from yp_video.action import prelabel
+from yp_video.action import grammar, prelabel
 from yp_video.action.predict import SpotInferenceError, run_spot_inference
 from yp_video.action.rally import events_to_rally_segments
-from yp_video.action.segments import event_timeline, filter_events_to_spans, pad_and_merge_spans
+from yp_video.action.segments import (
+    event_timeline,
+    filter_events_to_spans,
+    pad_and_merge_spans,
+)
 from yp_video.core.ffmpeg import FFmpegError, probe_video_metadata
 from yp_video.core.jsonl import write_jsonl
 
@@ -72,11 +81,17 @@ class SpotPassResult:
     rallies: list[dict] | None
     #: yp-spot action records (native frame numbers), events already cut to
     #: the padded rally spans and scoring at least ``ACTION_MIN_SCORE``; None
-    #: when the pass had no action head.
+    #: when the pass had no action head. With grammar on, these are the
+    #: grammar's output: filled events carry ``rule`` and ``rule_score`` and
+    #: no ``score``, relabelled ones keep ``score`` and gain ``rule``.
     actions: list[dict] | None
     #: The same records' events below ``ACTION_MIN_SCORE`` (down to yp-spot's
-    #: candidate floor); None exactly when ``actions`` is.
+    #: candidate floor), less any at a frame the grammar filled; None exactly
+    #: when ``actions`` is.
     action_candidates: list[dict] | None
+    #: The actions the grammar dropped, each with its ``rule``, less any at
+    #: a frame that still holds an action; None when the grammar did not run.
+    action_dropped: list[dict] | None
 
 
 def run_spot_pass(
@@ -87,6 +102,7 @@ def run_spot_pass(
     rally: RallyOptions,
     spot: SpotOptions,
     rally_pad_s: float,
+    grammar: bool,
     rallies: Sequence[dict] | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_rallies: Callable[[list[dict]], None] | None = None,
@@ -98,6 +114,12 @@ def run_spot_pass(
     ``rallies`` (``{start, end}`` dicts in seconds) is the span source for an
     action-only pass; it cannot be combined with the rally head, which
     produces its own. Without it an action-only pass scans the whole video.
+
+    ``grammar`` applies the volleyball rules to the final actions (not to the
+    progressive events) over the pass's rallies — the rally head's, or
+    ``rallies`` for an action-only pass, which then must be given — padded
+    by ``rally_pad_s``. Its thresholds are the package ``config.json``'s
+    required ``action_fix_rules``.
 
     Progressive delivery, both driven by yp-spot's per-head partial stream:
       * ``on_rallies(segments)`` — the settled merged rallies so far, the
@@ -111,13 +133,18 @@ def run_spot_pass(
         clamp) plus ``time`` in seconds.
 
     Raises ``SpotInferenceError`` when the video cannot be probed or yp-spot
-    fails, ``ValueError`` on an invalid task set.
+    fails, ``ValueError`` on an invalid task set, and with ``grammar`` on a
+    package without ``action_fix_rules`` or per-frame action scores.
     """
     tasks = tuple(tasks)
     if not tasks or any(task not in SPOT_TASKS for task in tasks):
         raise ValueError(f"tasks must be a non-empty subset of {SPOT_TASKS}, got {tasks}")
     if rallies is not None and "rally" in tasks:
         raise ValueError("rallies can only seed an action-only pass; the rally head produces its own")
+    apply_grammar = grammar and "action" in tasks
+    if apply_grammar and rallies is None and "rally" not in tasks:
+        raise ValueError("the grammar needs rallies: an action-only pass must be given them")
+    thresholds = _action_fix_rules(checkpoint) if apply_grammar else None
 
     try:
         meta = probe_video_metadata(source)
@@ -168,7 +195,7 @@ def run_spot_pass(
                     normalized.append(item)
             on_action_events(normalized)
 
-    predictions = run_spot_inference(
+    predictions, frame_scores = run_spot_inference(
         source,
         checkpoint=checkpoint,
         tasks=tasks,
@@ -184,7 +211,7 @@ def run_spot_pass(
     if "rally" in tasks:
         records = predictions["rally"]
         merged = merge((records[0].get("events") or []) if records else [])
-    actions = candidates = None
+    actions = candidates = dropped = None
     if "action" in tasks:
         records = predictions["action"]
         # An action-only pass was already decoded inside its spans; a joint
@@ -193,6 +220,19 @@ def run_spot_pass(
             records = filter_events_to_spans(records, spans_of(merged), fps=fps)
         actions = _events_where(records, lambda score: score >= ACTION_MIN_SCORE)
         candidates = _events_where(records, lambda score: score < ACTION_MIN_SCORE)
+        if apply_grammar:
+            if "action" not in frame_scores:
+                raise ValueError(
+                    f"{checkpoint} wrote no per-frame action scores; the grammar "
+                    "needs a package with location and visibility heads"
+                )
+            actions, candidates, dropped = _apply_grammar(
+                actions, candidates,
+                rallies=merged if rallies is None else rallies,
+                frames=_frames(frame_scores["action"], fps=fps),
+                thresholds=thresholds,
+                pad_s=rally_pad_s,
+            )
     return SpotPassResult(
         fps=fps,
         num_frames=num_frames,
@@ -201,7 +241,55 @@ def run_spot_pass(
         rallies=merged,
         actions=actions,
         action_candidates=candidates,
+        action_dropped=dropped,
     )
+
+
+def _action_fix_rules(checkpoint: Path) -> dict:
+    """The package ``config.json``'s ``action_fix_rules`` (rule -> threshold;
+    ``{}`` applies none). Required whenever the grammar runs."""
+    config_path = checkpoint.parent / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(config.get("action_fix_rules"), dict):
+        raise ValueError(f"{config_path} has no action_fix_rules (use {{}} to apply none)")
+    return config["action_fix_rules"]
+
+
+def _frames(arrays: Mapping, *, fps: float) -> grammar.FrameScores:
+    return grammar.FrameScores(
+        labels=[str(label) for label in arrays["labels"]],
+        scores=arrays["scores"],
+        xy=arrays["xy"],
+        visible=arrays["visible"],
+        fps=fps,
+        stride=int(arrays["stride"]),
+    )
+
+
+def _apply_grammar(
+    actions: list[dict],
+    candidates: list[dict],
+    *,
+    rallies: Sequence[dict],
+    frames: grammar.FrameScores,
+    thresholds: Mapping[str, float],
+    pad_s: float,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """``(actions, candidates, dropped)`` records after the grammar. One frame
+    — one ``f<frame>`` event id — lands in one list only: a fill takes the
+    place of a candidate at its frame, and an action dropped where a fill
+    then landed is not reported."""
+    spans = sorted((float(r["start"]), float(r["end"])) for r in rallies)
+    out_actions, out_candidates, out_dropped = [], [], []
+    for action, candidate in zip(actions, candidates, strict=True):
+        outcome = grammar.apply(action.get("events", []), spans, frames, thresholds, pad_s=pad_s)
+        kept = {e["frame"] for e in outcome.events}
+        dropped = [e for e in outcome.dropped if e["frame"] not in kept]
+        taken = kept | {e["frame"] for e in dropped}
+        out_actions.append({**action, "events": outcome.events})
+        out_candidates.append({**candidate, "events": [e for e in candidate.get("events", []) if e["frame"] not in taken]})
+        out_dropped.append({**action, "events": dropped})
+    return out_actions, out_candidates, out_dropped
 
 
 def _events_where(records: list[dict], keep: Callable[[float], bool]) -> list[dict]:
