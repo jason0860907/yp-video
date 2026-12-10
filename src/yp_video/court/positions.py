@@ -48,6 +48,10 @@ MIN_LINE_OFFSET_M = 1.0
 
 #: Points sampled along each arc.
 ARC_SAMPLES = 16
+#: Windows after a touch the ball's own flight is fitted over, seconds: a
+#: window past where the ball was touched again takes in a second flight,
+#: one too short sees too little of the first.
+OWN_FLIGHT_WINDOWS_S = (0.4, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0)
 
 #: An event's feet: normalized image (x, y), or why there are none.
 Feet = Mapping[str, Sequence[float] | str]
@@ -377,6 +381,28 @@ def _open_flight(
         "rmse": round(fitted.rmse, 4),
         "seen_until": round(a["time"] + min(fitted.last, end), 3),
     }
+
+
+def own_flight(
+    camera: camera.Camera, aspect: float, track: Mapping, touch: Mapping, until_s: float, rng: np.random.Generator,
+) -> trajectory.Trajectory | None:
+    """The ball's own flight from placed `touch` (a PositionedEvent): fitted
+    from its ball_3d to the detected ball alone over each of
+    OWN_FLIGHT_WINDOWS_S up to `until_s` (just `until_s` when shorter than
+    them all), the fit seen on the most frames kept — whatever the labelled
+    touches after it say. None when the touch has no 3D ball point or no
+    window fits."""
+    if touch["ball_3d"] is None:
+        return None
+    a = {"frame": touch["frame"], "time": touch["time"], "ball": touch["ball_image"]}
+    fps = float(track["fps"])
+    best = None
+    for window in [w for w in OWN_FLIGHT_WINDOWS_S if w <= until_s + 1e-9] or [until_s]:
+        t, xy = _observations(track, a, touch["frame"] + int(window * fps), (a,))
+        fitted = trajectory.fit_open(camera, aspect, t, xy, np.array(touch["ball_3d"], dtype=np.float64), rng)
+        if fitted is not None and (best is None or fitted.frames > best.frames):
+            best = fitted
+    return best
 
 
 def calibration_summary(calibration: Calibration) -> dict:
