@@ -90,6 +90,8 @@ def judge(
     court: Mapping,
     corrections: Mapping | None,
     rallies: Sequence[Mapping],
+    *,
+    action_fix: Mapping | None = None,
 ) -> list[dict]:
     """Every rally's final winner and the loser's reason, in ``rallies``'
     play order: ``{rally_index, winner, loss_reason}``.
@@ -107,9 +109,18 @@ def judge(
     (``[{event_id, stat}]``, see ``touch_stats``). Where the user marked a
     loss reason other than the rule's, the user's reason stands and the
     touch and sheet read off the rule's are not the point's: ``deciding`` is
-    None and ``stats`` empty (``loss_reason`` stays the rule's own call)."""
+    None and ``stats`` empty (``loss_reason`` stays the rule's own call).
+
+    ``action_fix`` is the court job's ActionFix (positions.py), or None:
+    given, the touches, their flights and the rallies' servers all come
+    from it, never mixed with the analysis result and the court blob's."""
     try:
-        settled = settle(_rallies(analysis, court, corrections or {}, rallies))
+        placed = action_fix if action_fix is not None else {
+            "rally_outcomes": analysis.get("rally_outcomes") or [],
+            "events": court["events"],
+            "arcs": court["arcs"],
+        }
+        settled = settle(_rallies(placed, court["segments"], corrections or {}, rallies))
     except (KeyError, TypeError, IndexError) as exc:
         raise InvalidInputError(f"Unreadable loss rule input: {exc!r}") from exc
     return [
@@ -129,10 +140,12 @@ def _point(r) -> dict:
 
 # ---- inputs: the blobs as the rule reads them ----
 
-def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequence[Mapping]) -> list[dict]:
+def _rallies(placed: Mapping, segments: Sequence[Mapping], corrections: Mapping, live: Sequence[Mapping]) -> list[dict]:
     """The rallies the rule reads, each with its touches and their flights.
 
-    Touches come from the court blob's events, minus the ones the user
+    ``placed`` holds the placed touches (``events``), their ``arcs`` and the
+    ``rally_outcomes``; ``segments`` the court blob's camera positions.
+    Touches come from the placed events, minus the ones the user
     removed, inside the rally's own (possibly edited) bounds; a touch's side
     is the court half its flight started in, else where it was placed. A
     rally whose Score clip the user hid is read like any other: hiding the
@@ -141,16 +154,16 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     ``sided`` is False for a rally the camera stood where the court's near
     end cannot be told (its lines placed on one end only): no touch of it
     has a side, so it is not judged and its winner not changed."""
-    segments = sorted(court["segments"], key=lambda s: float(s["start"]))
+    segments = sorted(segments, key=lambda s: float(s["start"]))
     removed_keys = {a["key"] for a in corrections.get("actions", []) if a["removed"]}
     reasons = {s["key"]: s["loss_reason"] for s in corrections.get("scores", []) if s.get("loss_reason")}
     events = sorted(
-        (e for e in court["events"] if f"{e['time']:.3f}" not in removed_keys),
+        (e for e in placed["events"] if f"{e['time']:.3f}" not in removed_keys),
         key=lambda e: e["time"],
     )
-    fl = _flights(court, events, segments)
+    fl = _flights(placed["arcs"], events, segments)
     overrides = corrections.get("rally_winner_overrides", {})
-    outcomes = {o["rally_index"]: o for o in analysis.get("rally_outcomes") or []}
+    outcomes = {o["rally_index"]: o for o in placed["rally_outcomes"]}
     lib = sorted(live, key=lambda r: (float(r["start"]), int(r["index"])))
     marks = corrections.get("sets") or {}
     set_of = assign([(r["index"], float(r["start"])) for r in lib], marks.get("starts", []), marks.get("ends", []))
@@ -283,12 +296,12 @@ class _Arc:
         return p0[2] + self.v[2] * t - G * t * t / 2 - net_h
 
 
-def _flights(court: Mapping, events: Sequence[Mapping], segments: Sequence[Mapping]) -> dict[str, dict]:
+def _flights(arcs: Sequence[Mapping], events: Sequence[Mapping], segments: Sequence[Mapping]) -> dict[str, dict]:
     """Each event's flight by event id: the first arc struck from it, and
     the `turn` arcs after it."""
     kinds = {e["id"]: e["label"] for e in events}
     read: list[_Arc] = []
-    for raw in sorted(court["arcs"], key=lambda a: a["start"]):
+    for raw in sorted(arcs, key=lambda a: a["start"]):
         if not raw.get("turn"):
             read.append(_Arc(raw))
         elif read and read[-1].frm == raw["from"]:

@@ -543,3 +543,18 @@ def test_judge_rejects_an_unreadable_blob():
     analysis, court, rallies = blobs()
     with pytest.raises(InvalidInputError):
         loss_rule.judge(analysis, {"segments": court["segments"]}, None, rallies)
+
+
+def test_judge_reads_touches_flights_and_servers_from_the_action_fix():
+    # The analysis says rally 1 was served by far, and the court blob tracks
+    # rally 2's serve (which makes far rally 1's winner). The fix dropped
+    # every touch and says near served rally 1: only the fix is read.
+    analysis, court, rallies = blobs()
+    analysis = {"rally_outcomes": [{"rally_index": 1, "serving_side": "far"}]}
+    fix = {"version": 1, "action_events": [], "attacks": [], "events": [], "arcs": [],
+           "rally_outcomes": [{"rally_index": 1, "serving_side": "near"}]}
+    without = loss_rule.judge(analysis, court, None, rallies)
+    with_fix = loss_rule.judge(analysis, court, None, rallies, action_fix=fix)
+    assert without[0]["winner"] == "far"
+    assert with_fix[0] == {"rally_index": 1, "winner": "near", "loss_reason": "receive_error",
+                           "deciding": None, "stats": []}
