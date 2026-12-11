@@ -101,7 +101,10 @@ def judge(
     decided the point (``{event_id, effect}``, effect "won" or "lost"), None
     when the rule cannot tell or the touch was inferred, not detected;
     ``stats`` each detected touch's line on the stat sheet
-    (``[{event_id, stat}]``, see ``touch_stats``)."""
+    (``[{event_id, stat}]``, see ``touch_stats``). Where the user marked a
+    loss reason other than the rule's, the user's reason stands and the
+    touch and sheet read off the rule's are not the point's: ``deciding`` is
+    None and ``stats`` empty (``loss_reason`` stays the rule's own call)."""
     try:
         settled = settle(_rallies(analysis, court, corrections or {}, rallies))
     except (KeyError, TypeError, IndexError) as exc:
@@ -114,6 +117,8 @@ def judge(
 
 def _point(r) -> dict:
     verdict = decide(r)
+    if r["marked"] and r["marked"] != verdict.reason:
+        return {"loss_reason": verdict.reason, "deciding": None, "stats": []}
     return {"loss_reason": verdict.reason, "deciding": verdict.deciding, "stats": touch_stats(r, verdict)}
 
 
@@ -126,9 +131,11 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     removed, inside the rally's own (possibly edited) bounds; a touch's side
     is the court half its flight started in, else where it was placed. A
     rally whose Score clip the user hid is read like any other: hiding the
-    clip does not take the point away (the App still counts it)."""
+    clip does not take the point away (the App still counts it). ``marked``
+    is the loss reason the user put on the rally's Score clip, or None."""
     segments = sorted(court["segments"], key=lambda s: float(s["start"]))
     removed_keys = {a["key"] for a in corrections.get("actions", []) if a["removed"]}
+    reasons = {s["key"]: s["loss_reason"] for s in corrections.get("scores", []) if s.get("loss_reason")}
     events = sorted(
         (e for e in court["events"] if f"{e['time']:.3f}" not in removed_keys),
         key=lambda e: e["time"],
@@ -154,6 +161,9 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     for r in lib:
         start, end = float(r["start"]), float(r["end"])
         evs = [e for e in events if start <= e["time"] <= end]
+        whistle = next((e for e in reversed(evs) if e["label"] in END_LABELS), None)
+        # A Score clip is keyed by its whistle's time, else by the rally's id.
+        key = f"{whistle['time']:.3f}" if whistle else f"rally-{str(r.get('id', '')).upper()}"
         touches = [_touch(e, fl.get(e["id"]), side_at) for e in evs if e["label"] not in END_LABELS]
         server = outcomes.get(r["index"], {}).get("serving_side")
         if server is None:
@@ -162,7 +172,7 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
         out.append(dict(
             index=r["index"], start=start, end=end, set=set_of.get(r["index"]),
             server=server, winner=winner, loser=OTHER.get(winner) if winner else None,
-            by_user=str(r["index"]) in overrides,
+            by_user=str(r["index"]) in overrides, marked=reasons.get(key),
             net_height=_segment(segments, start)["calibration"]["net_height_m"],
             touches=touches,
         ))

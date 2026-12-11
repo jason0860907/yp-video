@@ -425,6 +425,23 @@ def test_judge_still_judges_a_point_whose_score_clip_is_hidden():
     assert hidden == shown
 
 
+def test_judge_names_no_touch_where_the_user_marked_another_reason():
+    analysis, court, rallies = blobs()
+    ace = {"rally_index": 2, "winner": "far", "loss_reason": "receive_error",
+           "deciding": {"event_id": "f330", "effect": "won"},
+           "stats": [{"event_id": "f330", "stat": "serve.ace"}]}
+    # The user's reason stands over the rule's: the touch and the sheet the
+    # rule read off its own reason are not the user's point.
+    marked = corrections(scores=[{"key": "rally-R2", "removed": False, "loss_reason": "spike_error"}])
+    assert loss_rule.judge(analysis, court, marked, rallies)[1] == dict(ace, deciding=None, stats=[])
+    agreed = corrections(scores=[{"key": "rally-R2", "removed": False, "loss_reason": "receive_error"}])
+    assert loss_rule.judge(analysis, court, agreed, rallies)[1] == ace
+    # A rally with a whistle: its Score clip is keyed by the whistle's time.
+    court = dict(court, events=[*court["events"], {"id": "f390", "time": 13.0, "label": "score", "rally_id": 2}])
+    marked = corrections(scores=[{"key": "13.000", "removed": False, "loss_reason": "spike_error"}])
+    assert loss_rule.judge(analysis, court, marked, rallies)[1] == dict(ace, deciding=None, stats=[])
+
+
 def test_judge_reads_the_sets():
     analysis, court, rallies = blobs()
     got = loss_rule.judge(analysis, court, corrections(sets={"starts": [2], "ends": []}), rallies)

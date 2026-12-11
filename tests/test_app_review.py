@@ -832,6 +832,31 @@ def test_the_rule_decides_winners_reasons_and_the_deciding_touch():
     assert score["deciding_effect"] is None and score["loss_reason"] is None
 
 
+def test_a_users_other_reason_sets_the_rules_touch_and_sheet_aside():
+    # The rule: the reception lost the point. The user marks a spike error.
+    b = bundle(
+        [("serve", 10), ("receive", 11), ("spike", 12)],
+        rallies=((1, 9, 14),),
+        rule=rule_blob(
+            {"rally_index": 1, "winner": "far", "loss_reason": "receive_error",
+             "deciding": {"event_id": "f330", "effect": "lost"},
+             "stats": [{"event_id": "f300", "stat": "serve.ace"}, {"event_id": "f330", "stat": "receive.lost"}]},
+        ),
+    )
+    preview = project(b)
+    assert preview["scores"][0]["deciding_effect"] == "lost"
+    assert [c["stat"] for c in preview["actions"][:2]] == ["serve.ace", "receive.lost"]
+    b.corrections.scores = [ClipCorrection.model_validate(correction("unmapped-rally-1", loss_reason="spike_error"))]
+    preview = project(b)
+    [score] = preview["scores"]
+    assert score["loss_reason"] == "spike_error" and score["winner"] == "far"
+    assert score["deciding_effect"] is None and score["losing_stat"] is None
+    assert [c["stat"] for c in preview["actions"]] == [None, None, None]
+    # The same reason as the rule's: the rule's touch and sheet stand.
+    b.corrections.scores = [ClipCorrection.model_validate(correction("unmapped-rally-1", loss_reason="receive_error"))]
+    assert project(b)["scores"][0]["deciding_effect"] == "lost"
+
+
 def test_summary_stats_follow_team_sides_and_round_half_up():
     b = bundle(
         [("serve", 10), ("serve", 21), ("receive", 22), ("serve", 31)],

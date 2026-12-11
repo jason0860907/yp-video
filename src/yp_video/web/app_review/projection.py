@@ -215,10 +215,7 @@ class TouchIndex:
         events: list[Event],
         rallies: list[Rally],
         bundle: Bundle,
-        rulings: dict[int, Deciding],
     ):
-        # Rally index -> the loss rule's deciding touch, while it holds.
-        self.rulings = rulings
         # Sort positions, not values: the rules address events by position.
         order = sorted(range(len(events)), key=lambda i: (events[i].time, i))
         position_of = {shipped: p for p, shipped in enumerate(order)}
@@ -353,11 +350,13 @@ class TouchIndex:
             )
         return framed.window(mode), events
 
-    def ending(self, anchor: Event, key: str, rally: Rally | None) -> Context:
+    def ending(
+        self, anchor: Event, key: str, rally: Rally | None, ruling: Deciding | None
+    ) -> Context:
         """The play that decided the point: the loss rule's deciding touch
-        when it names one still in the rally (the play up to it, and won or
-        lost), else the outcome's positional guess."""
-        ruling = self.rulings.get(rally.index) if rally else None
+        (``ruling``, None where the rule does not hold) when it names one
+        still in the rally (the play up to it, and won or lost), else the
+        outcome's positional guess."""
         position = next(
             (
                 p
@@ -494,17 +493,32 @@ def project(
         point = rule.get(rally.index) if rule and rally else None
         return rally and (overrides.get(rally.index) or (point and point.winner) or rally.winner)
 
-    def ruling(rally: Rally) -> RulePoint | None:
-        """The rule's point while it still describes the rally: judged for
-        the side that won it."""
-        point = rule.get(rally.index) if rule else None
-        return point if point and point.winner in (None, winner(rally)) else None
-
     roster = {r.id: r.model_dump() for r in bundle.roster} if corrected else {}
     players = player_ids(bundle) if corrected else {}
     annotations = (
         {c.key: c for c in correction.actions + correction.scores} if correction else {}
     )
+    index = TouchIndex(bundle.result.action_events, rallies, bundle)
+
+    def score_key(rally: Rally) -> str:
+        """The key of the rally's Score clip: its whistle's, else its id's."""
+        whistle = index.whistle(rally.index)
+        if whistle is not None:
+            return clip_key(index.all[whistle])
+        uuid = bundle.rally_ids.get(rally.index)
+        return f"rally-{uuid}" if uuid else f"unmapped-rally-{rally.index}"
+
+    def ruling(rally: Rally) -> RulePoint | None:
+        """The rule's point while it still describes the rally: judged for
+        the side that won it, and not contradicted by the user's own loss
+        reason (the rule's touch and sheet were read off its reason)."""
+        point = rule.get(rally.index) if rule else None
+        mark = annotations.get(score_key(rally))
+        marked = mark.loss_reason if mark else None
+        if not point or point.winner not in (None, winner(rally)):
+            return None
+        return point if marked in (None, point.loss_reason) else None
+
     removed_actions = (
         {c.key for c in correction.actions if c.removed} if correction else set()
     )
@@ -520,12 +534,6 @@ def project(
         for s in point.stats
         if s.stat in TOUCH_STATS
     }
-    index = TouchIndex(
-        bundle.result.action_events,
-        rallies,
-        bundle,
-        {r.index: point.deciding for r in rallies if (point := ruling(r)) and point.deciding},
-    )
     by_rally, totals = court_scores(rallies, winner)
 
     def player(e: Event):
@@ -610,17 +618,19 @@ def project(
         c["kind_index"] = per_kind[c["kind"]]
 
     def rally_ending(rally: Rally) -> Context:
+        point = ruling(rally)
+        deciding = point.deciding if point else None
+        key = score_key(rally)
         whistle = index.whistle(rally.index)
-        if whistle is not None:
-            return index.ending(index.all[whistle], clip_key(index.all[whistle]), rally)
-        uuid = bundle.rally_ids.get(rally.index)
-        key = f"rally-{uuid}" if uuid else f"unmapped-rally-{rally.index}"
-        return index.ending(
-            Event(id=key, label="score", time=rally.end, frame=0, visible=False), key, rally
+        anchor = (
+            index.all[whistle]
+            if whistle is not None
+            else Event(id=key, label="score", time=rally.end, frame=0, visible=False)
         )
+        return index.ending(anchor, key, rally, deciding)
 
     score_contexts = [rally_ending(r) for r in rallies] + [
-        index.ending(e, clip_key(e), None)
+        index.ending(e, clip_key(e), None, None)
         for p, e in enumerate(index.all)
         if ends_rally(e) and index.rally_of[p] is None
     ]
