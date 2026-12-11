@@ -908,29 +908,51 @@ def touch_stats(r, verdict: Verdict) -> list[dict]:
 
     The outcome: the deciding touch won the point (``ace`` / ``kill``) or
     lost it (``error`` / ``lost``; an attack the other side's block put down
-    is ``blocked``). Any other touch by what followed on its side: a
-    reception, dig, free ball or set that led to the side's attack is
-    ``attack`` / ``good``, one that did not ``no_attack`` / ``bad``. A serve
-    in play is ``in``, an attack played on ``in``, a block that did not end
-    the point ``touch``."""
+    is ``blocked``). When the deciding touch is the loser's failed touch
+    that answered the winner's serve, attack or block directly (the side's
+    first touch on it, a block of its own aside), that strike won the point
+    too, as it is scored: a reception shanked off the serve leaves the serve
+    an ``ace``, a failed dig of an attack leaves the attack a ``kill``, a
+    failed recovery off a block leaves the block a ``kill``. Any other touch
+    by what followed on its side: a reception, dig, free ball or set that
+    led to the side's attack is ``attack`` / ``good``, one that did not
+    ``no_attack`` / ``bad``. A serve in play is ``in``, an attack played on
+    ``in``, a block that did not end the point ``touch``."""
     if not r.get("winner"):
         return []
     ts = reconstruct(r)
+    effects = _effects(ts, verdict)
     return [
-        {"event_id": t["id"], "stat": _stat(ts, i, verdict)}
+        {"event_id": t["id"], "stat": _stat(ts, i, verdict, effects)}
         for i, t in enumerate(ts)
         if t.get("id")  # a touch the rule put in has no detected event to file
     ]
 
 
-def _stat(ts, i, verdict: Verdict) -> str:
-    deciding = verdict.deciding or {}
+def _effects(ts, verdict: Verdict) -> dict[int, str]:
+    """Touch position -> how it decided the point: the deciding touch, and
+    the winner's strike a deciding failed receive, dig or block answered
+    directly. A failed swing of the loser's own stays its attack error."""
+    deciding = verdict.deciding
+    if not deciding:
+        return {}
+    at = next((i for i, t in enumerate(ts) if t.get("id") == deciding["event_id"]), None)
+    if at is None:
+        return {}
+    effects = {at: deciding["effect"]}
+    start = at
+    while start > 0 and ts[start - 1]["team"] == ts[at]["team"]:
+        start -= 1
+    if (deciding["effect"] == "lost" and start > 0 and ts[start - 1]["kind"] in STRIKES
+            and all(t["kind"] == "block" for t in ts[start:at])
+            and _stat(ts, at, verdict, effects).split(".")[0] in ("receive", "dig", "block")):
+        effects[start - 1] = "won"
+    return effects
 
-    def effect_of(t):
-        return deciding["effect"] if t.get("id") and deciding.get("event_id") == t["id"] else None
 
+def _stat(ts, i, verdict: Verdict, effects: dict[int, str]) -> str:
     t = ts[i]
-    effect = effect_of(t)
+    effect = effects.get(i)
     k = t["kind"]
     start = i
     while start > 0 and ts[start - 1]["team"] == t["team"]:
@@ -948,7 +970,7 @@ def _stat(ts, i, verdict: Verdict) -> str:
         if effect == "won":
             return "attack.kill"
         put_down = (following is not None and following["team"] != t["team"]
-                    and following["kind"] == "block" and effect_of(following) == "won")
+                    and following["kind"] == "block" and effects.get(i + 1) == "won")
         if (effect == "lost" and verdict.reason == "blocked") or put_down:
             return "attack.blocked"
         return "attack.error" if effect == "lost" else "attack.in"
