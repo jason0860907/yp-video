@@ -34,7 +34,7 @@ build_up = lambda team: [rcv(team), st(team)]   # a side's first two touches
 
 
 def rally(touches, server=W, net_height=None):
-    return dict(index=0, set=1, by_user=False, server=server, winner=W, loser=L, net_height=net_height, touches=touches)
+    return dict(index=0, set=1, by_user=False, sided=True, server=server, winner=W, loser=L, net_height=net_height, touches=touches)
 
 
 CASES = [
@@ -283,7 +283,7 @@ def match(winners, serves, sets=None):
     rs = []
     for n, (w, s) in enumerate(zip(winners, serves), 1):
         ts = ([srv(s, frame=n * 1000)] if s == w else [T("serve", s, (4, -0.3), net_clear=-0.3, frame=n * 1000)]) if s else []
-        rs.append(dict(index=n, set=(sets or {}).get(n, 1), by_user=False, server=None, winner=w,
+        rs.append(dict(index=n, set=(sets or {}).get(n, 1), by_user=False, sided=True, server=None, winner=w,
                        loser=F if w == N else N, touches=ts))
     return rs
 
@@ -460,6 +460,25 @@ def test_judge_reads_each_camera_positions_ends():
     # From the second position the court's right end is the near one: rally 2
     # was served from the near side, as rally 1's winner.
     assert [p["winner"] for p in loss_rule.judge(analysis, court, None, rallies)] == ["near", "far"]
+
+
+def test_judge_leaves_a_camera_position_with_one_end_placed_unjudged():
+    # From the second position only the left end's lines were placed: which
+    # end is near cannot be told, so no touch there has a side.
+    analysis, court, rallies = blobs()
+    court = copy.deepcopy(court)
+    one_end = {k: v for k, v in FLOOR.items() if k.startswith("left")}
+    court["segments"].append({"start": 8.0, "calibration": {"net_height_m": 2.24, "points": one_end}})
+    got = loss_rule.judge(analysis, court, None, rallies)
+    assert got[1] == {"rally_index": 2, "winner": "far", "loss_reason": None, "deciding": None, "stats": []}
+    assert got[0]["winner"] == "near"            # nor does its serve say who won rally 1
+    # Rally 1 under the one-ended position: rally 2's tracked serve from far
+    # does not change its winner either.
+    court["segments"] = [{"start": 0.0, "calibration": {"net_height_m": 2.24, "points": one_end}},
+                         {"start": 8.0, "calibration": {"net_height_m": 2.24, "points": FLOOR}}]
+    got = loss_rule.judge(analysis, court, None, rallies)
+    assert got[0] == {"rally_index": 1, "winner": "near", "loss_reason": None, "deciding": None, "stats": []}
+    assert got[1]["winner"] == "far"
 
 
 def test_judge_rejects_an_unreadable_blob():

@@ -116,6 +116,8 @@ def judge(
 
 
 def _point(r) -> dict:
+    if not r["sided"]:
+        return {"loss_reason": None, "deciding": None, "stats": []}
     verdict = decide(r)
     if r["marked"] and r["marked"] != verdict.reason:
         return {"loss_reason": verdict.reason, "deciding": None, "stats": []}
@@ -132,7 +134,10 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     is the court half its flight started in, else where it was placed. A
     rally whose Score clip the user hid is read like any other: hiding the
     clip does not take the point away (the App still counts it). ``marked``
-    is the loss reason the user put on the rally's Score clip, or None."""
+    is the loss reason the user put on the rally's Score clip, or None.
+    ``sided`` is False for a rally the camera stood where the court's near
+    end cannot be told (its lines placed on one end only): no touch of it
+    has a side, so it is not judged and its winner not changed."""
     segments = sorted(court["segments"], key=lambda s: float(s["start"]))
     removed_keys = {a["key"] for a in corrections.get("actions", []) if a["removed"]}
     reasons = {s["key"]: s["loss_reason"] for s in corrections.get("scores", []) if s.get("loss_reason")}
@@ -173,6 +178,7 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
             index=r["index"], start=start, end=end, set=set_of.get(r["index"]),
             server=server, winner=winner, loser=OTHER.get(winner) if winner else None,
             by_user=str(r["index"]) in overrides, marked=reasons.get(key),
+            sided=axis == "left" or _left_half_is_near(_segment(segments, start)["calibration"]["points"]) is not None,
             net_height=_segment(segments, start)["calibration"]["net_height_m"],
             touches=touches,
         ))
@@ -496,7 +502,8 @@ def settle(rallies):
     serves next, and where a serve's flight is tracked starting is the most
     reliable fact there is about a rally's winner (it changed 36 winners
     across 12 user matches, 33 rightly). A set's first serve says nothing of
-    the rally before. A user's correction is never changed.
+    the rally before. A user's correction is never changed, nor a rally
+    whose sides cannot be told (``sided`` False).
     """
     out, prev = [], None
     for i, r in enumerate(rallies):
@@ -506,7 +513,7 @@ def settle(rallies):
         r = dict(r, server=own or (prev["winner"] if prev else None))
         w = r["winner"]
         later = rallies[i + 1] if i + 1 < len(rallies) else None
-        if (w and not r["by_user"] and later and r["set"] is not None and later["set"] == r["set"]
+        if (w and not r["by_user"] and r["sided"] and later and r["set"] is not None and later["set"] == r["set"]
                 and opening_serve(later) == OTHER[w]):
             r = dict(r, winner=OTHER[w], loser=w)
         out.append(r)
