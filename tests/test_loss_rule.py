@@ -196,7 +196,7 @@ DECIDING = [
     ("Ace：得分方的發球", rally(touches(srv(W))), "e1", "won"),
     ("扣球得分：得分方的扣球", rally(touches(srv(L), *build_up(W), atk(W, **IN)), server=L), "e4", "won"),
     ("被攔死：得分方的攔網", rally(touches(srv(W), *build_up(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN))), "e5", "won"),
-    ("被攔回後補救失敗：失分方的補救", rally(touches(srv(W), *build_up(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN), rcv(L))), "e6", "lost"),
+    ("被攔回後補救失敗：失分方被攔的扣球", rally(touches(srv(W), *build_up(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN), rcv(L))), "e4", "lost"),
 ]
 
 
@@ -231,9 +231,9 @@ STATS = [
     ("對方扣球打在攔網上、後排沒防起：仍是扣球得分",
      rally(touches(srv(L), rcv(W), st(W), atk(W, (3, 1), seen=False), blk(L, (4, -2)), rcv(L)), server=L),
      {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.kill", "e5": "block.touch", "e6": "dig.lost"}),
-    ("被攔回後補救失敗：攔網得分、扣球被攔",
+    ("被攔回後補救失敗：攔網得分、扣球被攔，補救不算失誤",
      rally(touches(srv(W), rcv(L), st(L), atk(L, (4, -1), blocked=True), blk(W, (4, 2), **IN), rcv(L))),
-     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.blocked", "e5": "block.kill", "e6": "dig.lost"}),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.blocked", "e5": "block.kill", "e6": "dig.no_attack"}),
     ("對方扣球被直接打回出界：仍是打回方的扣球失誤",
      rally(touches(srv(L), rcv(W), st(W), atk(W, **IN), atk(L, (3, 10), **OUT)), server=L),
      {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.in", "e5": "attack.error"}),
@@ -249,9 +249,45 @@ STATS = [
 
 
 STATS += [
-    ("接發直接過網、對方沒接到：送過網的球得分，算攻擊得分",
-     rally(touches(srv(L), rcv(W, (4, 5), **IN)), server=L), {"e1": "serve.in", "e2": "attack.kill"}),
+    ("接發直接過網、對方沒接到：機會球失誤，送過網的球不算攻擊得分",
+     rally(touches(srv(L), rcv(W, (4, 5), **IN)), server=L), {"e1": "serve.in", "e2": "attack.in"}),
+    # The deciding touch and the winner's credit follow the loss reason,
+    # whatever place the failing touch has among its side's detected touches.
+    ("接發沒偵測到、第二個偵測到的觸球失誤：仍是接發失誤，發球 Ace",
+     rally(touches(srv(W), rcv(L), rcv(L, (8, -9.6)))),
+     {"e1": "serve.ace", "e2": "receive.no_attack", "e3": "receive.lost"}),
+    ("防守的第二觸失誤：仍是防守失誤，扣球得分",
+     rally(touches(srv(L), rcv(W), st(W), atk(W, **IN), rcv(L), rcv(L, (8, -9.6))), server=L),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.kill",
+      "e5": "dig.no_attack", "e6": "dig.lost"}),
+    ("送嗆過網、對方沒接好：機會球失誤，送過網的球不算攻擊得分",
+     rally(touches(srv(L), rcv(W), st(W), rcv(W, (4, 5), contact_h=1.0, **IN), rcv(L, (8, -9.6))), server=L),
+     {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.bad", "e4": "attack.in", "e5": "free.lost"}),
+    ("舉到可扣的位置、扣球沒偵測到：扣球失誤，沒有失分觸球，舉球算好球",
+     rally(touches(srv(W), rcv(L), st(L))),
+     {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.good"}),
+    ("發球沒偵測到、接發失誤：接發失分，沒有 Ace 可記",
+     rally(touches(rcv(L, (8, -9.6)))), {"e1": "receive.lost"}),
+    ("對方舉到可扣的位置、扣球沒偵測到、防守失誤：防守失分，舉球不記扣球得分",
+     rally(touches(srv(L), rcv(W), st(W), st(W), rcv(L, (8, -9.6))), server=L),
+     {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.bad", "e4": "attack.in", "e5": "dig.lost"}),
+    ("攔網沒偵測到（推得）、補救失敗：扣球被攔，沒有攔網得分可記",
+     rally(touches(srv(W), rcv(L), st(L), atk(L, (4, -1)), rcv(L, (4, -4)))),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.blocked", "e5": "dig.no_attack"}),
+    ("扣球打在對方攔網上出界：攔網失分，扣球得分",
+     rally(touches(srv(L), rcv(W), st(W), atk(W, (3, 1), seen=False), blk(L, (4, -2), **OUT)), server=L),
+     {"e1": "serve.in", "e2": "receive.attack", "e3": "set.good", "e4": "attack.kill", "e5": "block.lost"}),
 ]
+
+
+def test_a_failed_cover_off_an_undetected_attacks_block_names_no_deciding_touch():
+    r = rally(touches(srv(W), rcv(L), st(L), blk(W, (4, 2), **IN), rcv(L)))
+    assert decide(r) == ("blocked", None)
+    assert sheet(r) == {"e1": "serve.in", "e2": "receive.no_attack", "e3": "set.bad", "e4": "block.touch", "e5": "dig.no_attack"}
+
+
+def test_an_undetected_hit_names_no_deciding_touch():
+    assert decide(rally(touches(srv(W), rcv(L), st(L)))) == ("spike_error", None)
 
 
 @pytest.mark.parametrize("name,r,stats", STATS, ids=[c[0] for c in STATS])

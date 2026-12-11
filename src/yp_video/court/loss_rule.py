@@ -99,7 +99,10 @@ def judge(
     None. A winner the user set is kept. ``loss_reason`` is a LossReason raw
     value, None when nothing can be told; ``deciding`` the touch that
     decided the point (``{event_id, effect}``, effect "won" or "lost"), None
-    when the rule cannot tell or the touch was inferred, not detected;
+    when the rule cannot tell or the touch was inferred, not detected (an
+    attack that went undetected off its tracked set, or a blocked attack
+    that went undetected when the cover off the block failed, is no touch to
+    name);
     ``stats`` each detected touch's line on the stat sheet
     (``[{event_id, stat}]``, see ``touch_stats``). Where the user marked a
     loss reason other than the rule's, the user's reason stands and the
@@ -789,6 +792,15 @@ def loser_failed(ts, w, l, server, last_touch=True):
     proof = seen(last) and not last.get("fixed")
 
     def lost(reason, t=last):
+        if reason == "blocked" and t["kind"] != "spike":
+            # The cover failed off the block that put the loser's attack
+            # down: as it is scored, the point was lost by that attack (the
+            # touch before the block), not by the cover. An attack that went
+            # undetected (the touch before the block not filed as one) is no
+            # touch to name.
+            put_down = (i > 0 and ts[i - 1]["team"] == l
+                        and _stat(ts, i - 1, {}).startswith("attack."))
+            return Verdict(reason, _deciding(ts[i - 1], "lost") if put_down else None)
         return Verdict(reason, _deciding(t, "lost"))
 
     serve = next((t for t in run if t["kind"] == "serve"), None)
@@ -837,8 +849,9 @@ def loser_failed(ts, w, l, server, last_touch=True):
         if last_touch and seen(last) and has_path(last) and not failed(last) and hittable(last):
             # The set was tracked to where sets are hit, nothing shows it
             # failing, and nobody touched the ball after it: the hit went
-            # undetected.
-            return lost("spike_error")
+            # undetected. The failed attack is not among the touches, so no
+            # touch is named.
+            return Verdict("spike_error", None)
         return lost("set_error")
     return lost(answering(ts, l, server)[0])
 
@@ -932,60 +945,100 @@ def touch_stats(r, verdict: Verdict) -> list[dict]:
     """Each detected touch of a rally with a winner, filed on the stat sheet
     as ``{event_id, stat}``: a category and how the touch turned out.
 
-    The category is what the touch did for its side: a serve, a block or a
-    spike is one; a side's first touch answers the other side's ball — a
-    reception off the serve (or with the serve undetected), a dig off its
-    attack or block, else a free ball taken; its second sets; its third and
-    later send the ball over, an attack whatever the motion — as does any
-    touch that won the point, which went over and was never played.
+    The deciding touch, and the winner's touch credited with the point, are
+    filed by the loss reason (``_decided``), so the sheet tells the same
+    story as the reason even where touches went undetected: a receive error
+    is a ``receive.lost`` and the serve's ``ace`` whichever detected touch of
+    the receiving side failed. The credit goes only to the winner's detected
+    strike (serve, spike, block) the failed touch answered. The set an
+    undetected attack was hit off is ``set.good``.
 
-    The outcome: the deciding touch won the point (``ace`` / ``kill``) or
-    lost it (``error`` / ``lost``; an attack the other side's block put down
-    is ``blocked``). When the deciding touch is the loser's failed touch
-    that answered the winner's serve, attack or block directly (the side's
-    first touch on it, a block of its own aside), that strike won the point
-    too, as it is scored: a reception shanked off the serve leaves the serve
-    an ``ace``, a failed dig of an attack leaves the attack a ``kill``, a
-    failed recovery off a block leaves the block a ``kill``. Any other touch
-    by what followed on its side: a reception, dig, free ball or set that
-    led to the side's attack is ``attack`` / ``good``, one that did not
-    ``no_attack`` / ``bad``. A serve in play is ``in``, an attack played on
-    ``in``, a block that did not end the point ``touch``."""
+    Any other touch is filed by its place: a serve, a block or a spike is
+    one; a side's first touch answers the other side's ball — a reception
+    off the serve (or with the serve undetected), a dig off its attack or
+    block, else a free ball taken; its second sets; its third and later send
+    the ball over, an attack whatever the motion. A reception, dig, free
+    ball or set that led to the side's attack is ``attack`` / ``good``, one
+    that did not ``no_attack`` / ``bad``. A serve in play is ``in``, an
+    attack played on ``in`` (``blocked`` when the block it met was credited
+    with the point), a block that did not end the point ``touch``."""
     if not r.get("winner"):
         return []
     ts = reconstruct(r)
-    effects = _effects(ts, verdict)
+    decided = _decided(ts, verdict)
     return [
-        {"event_id": t["id"], "stat": _stat(ts, i, verdict, effects)}
+        {"event_id": t["id"], "stat": decided.get(i) or _stat(ts, i, decided)}
         for i, t in enumerate(ts)
         if t.get("id")  # a touch the rule put in has no detected event to file
     ]
 
 
-def _effects(ts, verdict: Verdict) -> dict[int, str]:
-    """Touch position -> how it decided the point: the deciding touch, and
-    the winner's strike a deciding failed receive, dig or block answered
-    directly. A failed swing of the loser's own stays its attack error."""
+#: The loser's deciding touch, by loss reason (defense_error: ``dig.lost``,
+#: or ``block.lost`` for a block).
+LOST_STATS = {
+    "serve_error": "serve.error",
+    "receive_error": "receive.lost",
+    "set_error": "set.lost",
+    "spike_error": "attack.error",
+    "chance_ball_send_error": "attack.error",
+    "chance_ball_error": "free.lost",
+    "blocked": "attack.blocked",
+}
+#: The winner's touch credited with the point, by loss reason: the serve the
+#: reception failed on, the attack the defence failed on, the block that put
+#: the attack down. A free ball the loser failed to play is no kill.
+WON_STATS = {
+    "receive_error": "serve.ace",
+    "defense_error": "attack.kill",
+    "blocked": "block.kill",
+    "chance_ball_error": "attack.in",
+}
+#: The strike each credit goes to, when the loser's deciding touch failed on
+#: it: a winner's touch of another kind (its strike went undetected, e.g. a
+#: set tracked to where sets are hit) is credited nothing.
+CREDITED_KIND = {"serve.ace": "serve", "attack.kill": "spike", "block.kill": "block"}
+
+
+def _decided(ts, verdict: Verdict) -> dict[int, str]:
+    """Touch position -> its line, for the deciding touch and the winner's
+    touch the loser's deciding touch failed on (the ball its run answered),
+    both read off the loss reason. A reason outside the tables (``other``)
+    files the deciding touch by its place, as lost. A spike error with no
+    touch named was hit off the loser's last touch, its set, undetected: that
+    set is ``set.good``."""
     deciding = verdict.deciding
-    if not deciding:
-        return {}
+    reason = verdict.reason
+    if deciding is None:
+        return {len(ts) - 1: "set.good"} if reason == "spike_error" and ts and ts[-1]["kind"] == "set" else {}
     at = next((i for i, t in enumerate(ts) if t.get("id") == deciding["event_id"]), None)
     if at is None:
         return {}
-    effects = {at: deciding["effect"]}
+    t = ts[at]
+    if deciding["effect"] == "won":
+        return {at: WON_STATS[reason]}
+    if reason == "defense_error":
+        stat = "block.lost" if t["kind"] == "block" else "dig.lost"
+    else:
+        stat = LOST_STATS.get(reason) or _stat(ts, at, {}, lost=True)
+    decided = {at: stat}
+    credit = WON_STATS.get(reason)
     start = at
-    while start > 0 and ts[start - 1]["team"] == ts[at]["team"]:
+    while start > 0 and ts[start - 1]["team"] == t["team"]:
         start -= 1
-    if (deciding["effect"] == "lost" and start > 0 and ts[start - 1]["kind"] in STRIKES
-            and all(t["kind"] == "block" for t in ts[start:at])
-            and _stat(ts, at, verdict, effects).split(".")[0] in ("receive", "dig", "block")):
-        effects[start - 1] = "won"
-    return effects
+    # The winner's touch the deciding touch failed on: the block right after
+    # a blocked attack (none when it went undetected), else the ball the
+    # loser's run answered.
+    winners = at + 1 if reason == "blocked" else start - 1
+    if (credit in CREDITED_KIND and 0 <= winners < len(ts) and ts[winners]["team"] != t["team"]
+            and ts[winners]["kind"] == CREDITED_KIND[credit]):
+        decided[winners] = credit
+    return decided
 
 
-def _stat(ts, i, verdict: Verdict, effects: dict[int, str]) -> str:
+def _stat(ts, i, decided: dict[int, str], lost: bool = False) -> str:
+    """ts[i]'s line by its place; ``lost`` for a deciding touch the loss
+    reason does not file."""
     t = ts[i]
-    effect = effects.get(i)
     k = t["kind"]
     start = i
     while start > 0 and ts[start - 1]["team"] == t["team"]:
@@ -996,20 +1049,17 @@ def _stat(ts, i, verdict: Verdict, effects: dict[int, str]) -> str:
     attacked = any(u["kind"] == "spike" for u in run[i - start + 1:])
     following = ts[i + 1] if i + 1 < len(ts) else None
     if k == "serve":
-        return {"won": "serve.ace", "lost": "serve.error"}.get(effect, "serve.in")
+        return "serve.error" if lost else "serve.in"
     if k == "block":
-        return {"won": "block.kill", "lost": "block.lost"}.get(effect, "block.touch")
-    if k == "spike" or place >= 3 or effect == "won":
-        if effect == "won":
-            return "attack.kill"
+        return "block.lost" if lost else "block.touch"
+    if k == "spike" or place >= 3:
+        if lost:
+            return "attack.error"
         put_down = (following is not None and following["team"] != t["team"]
-                    and following["kind"] == "block" and effects.get(i + 1) == "won")
-        if (effect == "lost" and verdict.reason == "blocked") or put_down:
-            return "attack.blocked"
-        return "attack.error" if effect == "lost" else "attack.in"
+                    and following["kind"] == "block" and decided.get(i + 1) == "block.kill")
+        return "attack.blocked" if put_down else "attack.in"
     if place == 2:
-        return "set.lost" if effect == "lost" else "set.good" if attacked else "set.bad"
+        return "set.lost" if lost else "set.good" if attacked else "set.bad"
     came = ts[start - 1]["kind"] if start > 0 else "serve"
     category = "receive" if came == "serve" else "dig" if came in ("spike", "block") else "free"
-    return f"{category}.lost" if effect == "lost" else f"{category}.attack" if attacked else f"{category}.no_attack"
-
+    return f"{category}.lost" if lost else f"{category}.attack" if attacked else f"{category}.no_attack"
