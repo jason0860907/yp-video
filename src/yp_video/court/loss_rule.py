@@ -125,10 +125,10 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     Touches come from the court blob's events, minus the ones the user
     removed, inside the rally's own (possibly edited) bounds; a touch's side
     is the court half its flight started in, else where it was placed. A
-    rally whose Score clip the user removed is left out."""
+    rally whose Score clip the user hid is read like any other: hiding the
+    clip does not take the point away (the App still counts it)."""
     segments = sorted(court["segments"], key=lambda s: float(s["start"]))
     removed_keys = {a["key"] for a in corrections.get("actions", []) if a["removed"]}
-    removed_scores = {s["key"] for s in corrections.get("scores", []) if s["removed"]}
     events = sorted(
         (e for e in court["events"] if f"{e['time']:.3f}" not in removed_keys),
         key=lambda e: e["time"],
@@ -154,11 +154,6 @@ def _rallies(analysis: Mapping, court: Mapping, corrections: Mapping, live: Sequ
     for r in lib:
         start, end = float(r["start"]), float(r["end"])
         evs = [e for e in events if start <= e["time"] <= end]
-        whistle = next((e for e in reversed(evs) if e["label"] == "score"), None)
-        # A Score clip is keyed by its whistle's time, else by the rally's id.
-        keys = {f"rally-{str(r.get('id', '')).upper()}"} | ({f"{whistle['time']:.3f}"} if whistle else set())
-        if keys & removed_scores:
-            continue
         touches = [_touch(e, fl.get(e["id"]), side_at) for e in evs if e["label"] not in END_LABELS]
         server = outcomes.get(r["index"], {}).get("serving_side")
         if server is None:

@@ -391,12 +391,27 @@ def test_judge_keeps_the_users_winner():
                       "stats": [{"event_id": "f30", "stat": "serve.ace"}]}
 
 
-def test_judge_drops_removed_touches_and_removed_points():
+def test_judge_drops_removed_touches():
     analysis, court, rallies = blobs()
     got = loss_rule.judge(analysis, court, corrections(actions=[{"key": "11.000", "removed": True}]), rallies)
     assert got[0]["winner"] == "near"            # rally 2's serve is gone: nothing changes rally 1
-    got = loss_rule.judge(analysis, court, corrections(scores=[{"key": "rally-R1", "removed": True}]), rallies)
-    assert [p["rally_index"] for p in got] == [2]
+
+
+def test_judge_still_judges_a_point_whose_score_clip_is_hidden():
+    # Three aces served from near, far, near; the detector names each server
+    # the winner. Hiding a Score clip only hides the clip: the point still
+    # counts in the App, and its serve still tells who won the rally before.
+    analysis, court, rallies = blobs()
+    e3 = {"id": "f630", "time": 21.0, "label": "serve", "rally_id": 3, "court_xy": [1.0, 4.0], "ball_3d": [1.0, 4.0, 2.5]}
+    court = dict(court, events=[*court["events"], e3], arcs=[*court["arcs"], {
+        "label": "serve", "from": "f630", "to": None, "start": 21.0, "end": 22.0, "source": "ball",
+        "points": [[1.0, 4.0, 2.5], [14.0, 4.0, 0.2]]}])
+    rallies = [dict(rallies[0], winner="near"), dict(rallies[1], winner="far"),
+               {"id": "r3", "index": 3, "start": 20.0, "end": 25.0, "winner": "near"}]
+    shown = loss_rule.judge(analysis, court, None, rallies)
+    assert [(p["rally_index"], p["winner"]) for p in shown] == [(1, "far"), (2, "near"), (3, "near")]
+    hidden = loss_rule.judge(analysis, court, corrections(scores=[{"key": "rally-R2", "removed": True}]), rallies)
+    assert hidden == shown
 
 
 def test_judge_reads_the_sets():
