@@ -19,9 +19,10 @@ from typing import Literal, NotRequired, TypedDict
 from yp_video.action import rules
 from yp_video.action.sets import assign
 from yp_video.contracts.action import ACTOR_LABELS, END_LABELS, ActionLabel
+from yp_video.court.loss_rule import STATS
 
 from .models import Bundle, Deciding, Event, Rally, RulePoint, Side, Window
-from .stats import TOUCH_STATS, Player, Stats, summary
+from .stats import Player, Stats, summary
 
 PAD = 1.0
 # Lead-in before a chain's first touch, short so a play opens on its own
@@ -532,7 +533,7 @@ def project(
         for r in rallies
         if (point := ruling(r))
         for s in point.stats
-        if s.stat in TOUCH_STATS
+        if s.stat in STATS
     }
     by_rally, totals = court_scores(rallies, winner)
 

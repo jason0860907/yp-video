@@ -912,6 +912,22 @@ def decide(r) -> Verdict:
 
 # ---- the stat sheet ----
 
+#: The stat sheet's lines (``touch_stats``): category -> its outcomes.
+STAT_SHEET = {
+    "serve": ("ace", "in", "error"),
+    "receive": ("attack", "no_attack", "lost"),
+    "attack": ("kill", "error", "blocked", "in"),
+    "block": ("kill", "touch", "lost"),
+    "dig": ("attack", "no_attack", "lost"),
+    "free": ("attack", "no_attack", "lost"),
+    "set": ("good", "bad", "lost"),
+}
+#: Every line a touch is filed on: ``category.outcome``.
+STATS = frozenset(f"{category}.{outcome}" for category, outcomes in STAT_SHEET.items() for outcome in outcomes)
+#: The lines that credit the point to the winner's touch.
+WINNING_STATS = frozenset({"serve.ace", "attack.kill", "block.kill"})
+
+
 def touch_stats(r, verdict: Verdict) -> list[dict]:
     """Each detected touch of a rally with a winner, filed on the stat sheet
     as ``{event_id, stat}``: a category and how the touch turned out.

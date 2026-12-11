@@ -24,3 +24,9 @@ MATCHES = json.loads(gzip.decompress(FIXTURE.read_bytes()))["matches"]
 def test_every_call_unchanged(match):
     got = loss_rule.judge(match["analysis"], match["court"], match["corrections"], match["rallies"])
     assert got == match["expected"]
+
+
+def test_every_stat_is_on_the_sheet():
+    filed = {s["stat"] for m in MATCHES for p in m["expected"] for s in p["stats"]}
+    assert filed <= loss_rule.STATS
+    assert loss_rule.WINNING_STATS <= filed
