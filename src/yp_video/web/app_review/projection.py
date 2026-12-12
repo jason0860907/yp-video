@@ -326,30 +326,16 @@ class TouchIndex:
             opens_on_receive=self.opens_on_receive(position),
         )
 
-    def framing(
-        self, position: int, mode: Window
-    ) -> tuple[tuple[float, float], list[Event]]:
-        """Playback bounds and timeline events; 組織進攻 runs a receive or a
-        set on through its attack's spike, a received attack from its serve,
-        and one opening the rally on its receive from the rally's start."""
-        original = self.context(position)
+    def window(self, position: int, mode: Window) -> tuple[float, float]:
+        """Playback bounds; 組織進攻 runs a receive or a set on through its
+        attack's spike, a received attack from its serve, and one opening the
+        rally on its receive from the rally's start."""
         terminal = (
             self.attack_of.get(position, [position])[-1]
             if mode == "full_play"
             else position
         )
-        framed = self.context(terminal)
-        if mode == "to_next":
-            events = [original.anchor]
-        elif mode == "full_play":
-            events = framed.chain
-        else:
-            events = (
-                self.events_in(original.rally.index)
-                if original.rally
-                else [original.anchor]
-            )
-        return framed.window(mode), events
+        return self.context(terminal).window(mode)
 
     def ending(
         self, anchor: Event, key: str, rally: Rally | None, ruling: Deciding | None
@@ -554,7 +540,6 @@ def project(
         context: Context,
         number: int,
         window: tuple[float, float],
-        timeline: list[Event],
         *,
         inferred: str | None = None,
         score: bool = False,
@@ -588,11 +573,10 @@ def project(
             if score and context.deciding_effect == "lost"
             else None,
             "tag_ids": ann.tag_ids if ann else [],
+            # Every event the clip plays — the net and the whistle too.
             "touches": [
                 touch(e)
-                for e in sorted(
-                    index.all if trimmed else timeline, key=lambda e: e.time
-                )
+                for e in sorted(index.all, key=lambda e: e.time)
                 if start <= e.time <= end and counted(e)
             ],
         }
@@ -601,7 +585,7 @@ def project(
         (p, index.context(p)) for p, e in enumerate(index.all) if is_touch(e)
     ]
     actions = [
-        clip(context, number, *index.framing(position, mode))
+        clip(context, number, index.window(position, mode))
         for number, (position, context) in enumerate(
             (
                 item
@@ -644,7 +628,6 @@ def project(
             context,
             context.rally.index if context.rally else number,
             context.window("whole_rally" if not context.chain else "full_play"),
-            context.chain,
             # The server's rule outranks the rally-shape guess.
             inferred=context.rally
             and (

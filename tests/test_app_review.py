@@ -57,8 +57,9 @@ def bundle(events=(), rallies=((1, 9, 20),), **changes):
 @pytest.mark.parametrize(
     "mode,bounds,kinds",
     [
-        ("full_play", (9.7, 15), ["serve", "receive", "set", "spike"]),
-        ("to_next", (12, 15), ["spike"]),
+        # Every event the clip plays, the answer after the spike too.
+        ("full_play", (9.7, 15), ["serve", "receive", "set", "spike", "receive"]),
+        ("to_next", (12, 15), ["set", "spike", "receive"]),
         ("whole_rally", (9, 20), ["serve", "receive", "set", "spike", "receive"]),
     ],
 )
@@ -75,7 +76,7 @@ def test_receive_opening_the_rally_plays_from_its_start():
     b = bundle([("receive", 11), ("set", 12), ("spike", 13), ("receive", 14)])
     spike = project(b)["actions"][2]
     assert (spike["start"], spike["end"]) == (9, 15)
-    assert [t["kind"] for t in spike["touches"]] == ["receive", "set", "spike"]
+    assert [t["kind"] for t in spike["touches"]] == ["receive", "set", "spike", "receive"]
     assert project(b, mode="to_next")["actions"][0]["start"] == 10
 
 
@@ -83,7 +84,8 @@ def test_exact_containment_and_outside_window():
     b = bundle([("receive", 36.92), ("set", 36.94), ("spike", 37)], [(1, 36.93, 40)])
     r = project(b)
     assert r["actions"][0]["rally_index"] is None
-    assert [t["kind"] for t in r["actions"][2]["touches"]] == ["set", "spike"]
+    # Outside the rally, so out of the attack; the lead-in still plays it.
+    assert [t["kind"] for t in r["actions"][2]["touches"]] == ["receive", "set", "spike"]
     assert project(b, mode="whole_rally")["actions"][0]["start"] == pytest.approx(35.92)
 
 
@@ -115,7 +117,7 @@ def test_empty_rally_and_standalone_score():
 
 def test_non_spike_deciding_touch():
     c = project(bundle([("receive", 11), ("set", 12), ("score", 14)]))["scores"][0]
-    assert [t["kind"] for t in c["touches"]] == ["set"]
+    assert [t["kind"] for t in c["touches"]] == ["set", "score"]
     assert (c["start"], c["end"]) == (11.7, 15)
 
 
