@@ -184,6 +184,19 @@ def test_c3_drops_the_lower_score_without_a_spike():
     assert _ids(out) == [("f33", "receive")]
 
 
+def test_c3_keeps_both_without_scores():
+    # An analysis from before results carried scores: nothing tells which
+    # of the pair is the false one, so neither goes. A spike pair still
+    # loses its non-spike.
+    events = [_event(30, "receive", (6.0, 3.0, 1.0)), _event(33, "receive", (16.0, 3.0, 1.0))]
+    for e in events:
+        del e["score"]
+    assert recheck.recheck(events, EMPTY, CALIBRATION, dropped=[], protected=()) == events
+    events[0]["label"] = "spike"
+    out = recheck.recheck(events, EMPTY, CALIBRATION, dropped=[], protected=())
+    assert _ids(out) == [("f30", "spike")]
+
+
 def test_short_gap_within_error_kept():
     # A spike, the net 0.05 s later, 0.8 m on: within two placement errors.
     events = [

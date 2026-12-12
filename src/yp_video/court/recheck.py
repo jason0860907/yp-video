@@ -11,8 +11,9 @@ tell an action that cannot be right — and the actions are revised.
   both at least SIDE_MARGIN_M off it, is a receive.
 - C3, speed: two consecutive events the ball cannot have flown between
   (UNREACHABLE_SPEED_MPS, after PLACEMENT_ERROR_M off at each end) lose one
-  — the non-spike of a spike pair, else the lower score. Any class, blocks
-  too: this is physics, not a rule of the game.
+  — the non-spike of a spike pair, else the lower score; neither when an
+  event has no score (an analysis from before results carried scores).
+  Any class, blocks too: this is physics, not a rule of the game.
 
 Measured on 12 calibrated matches (rule-extensions 2026-12-10, item 7):
 19% fewer action errors than the online head together with the rules. Events
@@ -55,8 +56,11 @@ _GROUND_FILL = "ground_fill"
 _NET_FILLS = ("net_fill_end", "net_fill_mid")
 
 
-def _score(event: Mapping) -> float:
-    return float(event["score"]) if "score" in event else float(event["rule_score"])
+def _score(event: Mapping) -> float | None:
+    """The head's score, a filled event's rule score; None on an analysis
+    from before results carried scores."""
+    value = event.get("score", event.get("rule_score"))
+    return None if value is None else float(value)
 
 
 def recheck(
@@ -66,8 +70,9 @@ def recheck(
     """The events of one camera segment, revised.
 
     `placed_events`: that segment's PositionedEvents in time order, each with
-    the analysis' ``score`` or ``rule_score`` and its ``rule`` when a rule made
-    it. `track`: the video's ball track, None when the ball was not detected —
+    the analysis' ``score`` or ``rule_score`` (neither on an analysis from
+    before results carried scores) and its ``rule`` when a rule made it.
+    `track`: the video's ball track, None when the ball was not detected —
     then nothing is checked. `dropped`: the analysis' ``action_dropped`` (empty
     for an analysis before the rules: C1 then has nothing to swap to).
     `protected`: ids of events the user touched.
@@ -176,6 +181,8 @@ def recheck(
             continue
         if (a["label"] == "spike") != (b["label"] == "spike"):
             drop = ib if a["label"] == "spike" else ia
+        elif _score(a) is None or _score(b) is None:
+            continue  # nothing tells which of the pair is the false one
         else:
             drop = ia if _score(a) < _score(b) else ib
         if events[drop]["id"] not in protected:
