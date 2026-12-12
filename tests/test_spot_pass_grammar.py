@@ -138,12 +138,12 @@ def test_fill_removes_same_frame_candidate(checkpoint):
 
 def test_dropped_end_at_a_filled_frame_is_not_reported(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(
-        {"action_fix_rules": {"mid_end_drop": 1.01, "net_fill_mid": 0.1}}))
-    actions = [{"video": "v", "events": [_ev(330, "serve"), _ev(400, "score", 0.3), _ev(450, "receive")]}]
+        {"action_fix_rules": {"end_dedupe": 1.01, "net_fill_end": 0.1}}))
+    actions = [{"video": "v", "events": [_ev(330, "spike"), _ev(400, "score", 0.3), _ev(450, "ground", 0.9)]}]
     result = _run(tmp_path / "checkpoint_best.pt", actions=actions,
                   frame_scores=_frame_scores({(400, "net"): 0.5}))
-    # mid_end_drop takes the score at 400 out, then net_fill_mid puts a net there.
-    assert _summary(result.actions) == [(330, "serve", None), (400, "net", "net_fill_mid"), (450, "receive", None)]
+    # end_dedupe takes the score at 400 out, then net_fill_end puts a net there.
+    assert _summary(result.actions) == [(330, "spike", None), (400, "net", "net_fill_end"), (450, "ground", None)]
     assert result.action_dropped == [{"video": "v", "events": []}]
 
 

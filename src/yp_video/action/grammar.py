@@ -14,10 +14,12 @@ Rules, applied in this order, each only when its key is in ``thresholds``:
 - ``end_dedupe``: one end event per rally; the others are dropped.
 - ``ground_fill``: a rally with no end event after its last touch gets the
   best ground frame up to 1 s after the rally end.
-- ``net_fill_end`` / ``net_fill_mid`` (empirical): the best net frame between
-  a touch and the end event, or between a serve/spike and the receive.
+- ``net_fill_end`` (empirical): the best net frame between the last touch
+  and the end event. A net mid-rally (between a serve/spike and the receive)
+  is not filled: its threshold was unstable across folds and it saved 2
+  errors, while its wrong fills show as a net nobody saw.
 
-``set_relabel`` and ``net_fill_*`` were chosen on measured gains, not on the
+``set_relabel`` and ``net_fill_end`` were chosen on measured gains, not on the
 rules of the game. A threshold is the class score a fill or relabel needs; for
 the drops it is the score below which an end event goes (1.01: always).
 
@@ -48,7 +50,6 @@ RULE_LABELS: dict[str, tuple[str, ...]] = {
     "end_dedupe": (),
     "ground_fill": ("ground",),
     "net_fill_end": ("net",),
-    "net_fill_mid": ("net",),
 }
 RULES = tuple(RULE_LABELS)
 #: How far apart two events must be for a fill between them, in seconds.
@@ -204,12 +205,10 @@ def apply(
             added = []
 
         ev = window()
-        for a, b in zip(ev, ev[1:]):
-            if a["label"] in TOUCHES and b["label"] in END_LABELS:
-                if "net_fill_end" in tau:
+        if "net_fill_end" in tau:
+            for a, b in zip(ev, ev[1:]):
+                if a["label"] in TOUCHES and b["label"] in END_LABELS:
                     fill("net", "net_fill_end", a["frame"] + tol, b["frame"] - tol)
-            elif a["label"] in ("serve", "spike") and b["label"] == "receive" and "net_fill_mid" in tau:
-                fill("net", "net_fill_mid", a["frame"] + tol, b["frame"] - tol)
         out += added
         added = []
 

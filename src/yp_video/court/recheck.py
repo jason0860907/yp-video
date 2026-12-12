@@ -59,7 +59,7 @@ NET_FLIGHT_PAST_S = 0.3
 
 #: The rules' fills each check may take back.
 _GROUND_FILL = "ground_fill"
-_NET_FILLS = ("net_fill_end", "net_fill_mid")
+_NET_FILL = "net_fill_end"
 
 
 def _score(event: Mapping) -> float | None:
@@ -145,7 +145,7 @@ def recheck(
                 gone.add(i)
 
     for i, e in enumerate(events):
-        if e.get("rule") not in _NET_FILLS or e["id"] in protected:
+        if e.get("rule") != _NET_FILL or e["id"] in protected:
             continue
         before = [
             j for j in range(i)

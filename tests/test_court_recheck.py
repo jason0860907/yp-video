@@ -147,7 +147,7 @@ def test_c1_drops_a_filled_net_the_ball_flew_over(vz, kept):
     at_net = _path(p0, v0, [22 / FPS])[0]  # x ≈ 8.9: at the net, 22 frames on
     events = [
         _event(30, "set", p0),
-        _event(52, "net", at_net, rule="net_fill_mid", rule_score=0.3),
+        _event(52, "net", at_net, rule="net_fill_end", rule_score=0.3),
     ]
     del events[1]["score"]
     out = recheck.recheck(events, track, CALIBRATION, dropped=[], protected=())

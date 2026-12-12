@@ -105,16 +105,16 @@ def test_net_fill_end_adds_a_net_between_the_last_touch_and_the_end() -> None:
     assert _summary(out.events) == [(100, "serve", None), (200, "net", "net_fill_end"), (300, "ground", None)]
 
 
-def test_net_fill_mid_adds_a_net_between_a_serve_and_the_receive() -> None:
+def test_no_net_is_filled_mid_rally() -> None:
     events = [_ev(100, "serve"), _ev(200, "receive")]
-    out = _run(events, {(150, "net"): 0.3}, {"net_fill_mid": 0.15})
-    assert _summary(out.events) == [(100, "serve", None), (150, "net", "net_fill_mid"), (200, "receive", None)]
+    out = _run(events, {(150, "net"): 0.9}, {"net_fill_end": 0.2})
+    assert _summary(out.events) == _summary(events)
 
 
 def test_net_fill_needs_the_pair_adjacent() -> None:
-    """A net already between serve and receive: neither neighbouring pair is a fill pair."""
-    events = [_ev(100, "serve"), _ev(140, "net"), _ev(200, "receive")]
-    out = _run(events, {(170, "net"): 0.3}, {"net_fill_mid": 0.15})
+    """A net already between the last touch and the end: neither neighbouring pair is a fill pair."""
+    events = [_ev(100, "spike"), _ev(140, "net"), _ev(300, "ground")]
+    out = _run(events, {(200, "net"): 0.3}, {"net_fill_end": 0.2})
     assert _summary(out.events) == _summary(events)
 
 
@@ -145,7 +145,7 @@ def test_rule_class_missing_from_scores_raises_up_front() -> None:
     frames = _frames({})
     frames = frames._replace(labels=[label for label in LABELS if label != "net"])
     with pytest.raises(ValueError, match="'net'"):
-        apply([], [], frames, {"serve_fill": 0.08, "net_fill_mid": 0.1}, pad_s=PAD_S)
+        apply([], [], frames, {"serve_fill": 0.08, "net_fill_end": 0.1}, pad_s=PAD_S)
     assert apply([], [], frames, {"serve_fill": 0.08}, pad_s=PAD_S).events == []
 
 
@@ -158,7 +158,7 @@ def test_fill_skips_occupied_frame() -> None:
 
 def test_rally_without_touches() -> None:
     out = _run([], {}, {"serve_fill": 0.08, "receive_fill": 0.05, "receive_relabel": 0.08, "set_relabel": 0.01,
-                        "end_dedupe": 1.01, "mid_end_drop": 0.5, "net_fill_end": 0.2, "net_fill_mid": 0.15})
+                        "end_dedupe": 1.01, "mid_end_drop": 0.5, "net_fill_end": 0.2})
     assert out == ([], [])
     # With no touch the ground window starts at the rally start.
     out = _run([], {(150, "ground"): 0.3}, {"ground_fill": 0.2})

@@ -6,6 +6,5 @@
  "end_dedupe": 1.01,
  "mid_end_drop": 0.5,
  "ground_fill": 0.2,
- "net_fill_end": 0.2,
- "net_fill_mid": 0.15
+ "net_fill_end": 0.2
 }
