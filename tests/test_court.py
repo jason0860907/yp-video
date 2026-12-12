@@ -744,6 +744,25 @@ def test_fix_splits_a_pair_no_flight_joins_where_the_ball_turned():
     assert [e["id"] for e in fix["events"]] == ["f30", "f75"]
 
 
+def test_fix_turn_without_the_flight_into_it_leaves_the_flight_whole():
+    see = _pinhole()
+    analysis, events, feet, track = _turn_inputs(see, 75)
+    segments = positions.Segments([positions.Segment(start=0, calibration=_calibration(see))])
+    plausible = trajectory.plausible
+    # The receive's ball misplaced: no ball flies its 0.5 s to the turn.
+    with patch.object(trajectory, "plausible", lambda pa, pb, d: not 0.4 < d < 0.6 and plausible(pa, pb, d)):
+        placement, fix = positions.compute_segments(
+            segments, events, feet, track, fix=True, analysis=analysis, protected=(),
+        )
+    # No turn arc left without the flight it continues: the receive's flight
+    # is the one it had before the fix.
+    assert not any(a.get("turn") for a in fix["arcs"])
+    assert [(a["from"], a["to"]) for a in fix["arcs"]] == [(a["from"], a["to"]) for a in placement["arcs"]] == [
+        ("f30", "f75"),
+    ]
+    assert [e["id"] for e in fix["events"]] == ["f30", "f75"]
+
+
 def test_fix_no_turn_past_the_longest_flight():
     see = _pinhole()
     analysis, events, feet, track = _turn_inputs(see, 75)

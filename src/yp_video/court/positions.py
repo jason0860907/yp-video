@@ -314,7 +314,9 @@ def _flights(
     seen after it (`_open_flight`).
 
     A turn point among `events` (`compute`'s `turns`) is a touch to the fit,
-    but its arcs are its touch's: `_ends`.
+    but its arcs are its touch's: `_ends`. It stands only when the flight
+    into it is drawn: else its run is fitted again without it, the flight
+    it split whole, as if the ball had never turned.
 
     `on_progress` hears each chain fitted, then each touch looked at for an
     open flight: the units of work, in order.
@@ -332,11 +334,14 @@ def _flights(
         done += 1
         on_progress(done / total)
 
-    for run in runs:
+    def fit(run: list[dict]) -> tuple[list[tuple[dict, dict, Arc]], list[tuple[dict, np.ndarray]]]:
+        """The run's arcs, each with the two touches it joins, and its
+        touches' fitted ball points."""
         anchors = {k: e["ball_3d"] for k, e in enumerate(run) if e["ball_3d"] is not None}
         touches: list[np.ndarray | None] = [e["ball_3d"] for e in run]
         shifts = [0.0] * len(run)
         seen = [(0, float("nan"))] * (len(run) - 1)
+        points = []
         if cam is not None:
             empty = (np.zeros(0), np.zeros((0, 2)))
             chain = trajectory.fit_chain(cam, aspect, [
@@ -346,9 +351,11 @@ def _flights(
                 for a, b in zip(run, run[1:])
             ], anchors, rng)
             touches, shifts, seen = chain.touches, chain.shifts, chain.seen
-            for e, point in zip(run, touches):
-                if point is not None and -trajectory.FLOOR_SLACK_M <= point[2] <= MAX_CONTACT_Z_M:
-                    e["ball_3d"] = point
+            points = [
+                (e, point) for e, point in zip(run, touches)
+                if point is not None and -trajectory.FLOOR_SLACK_M <= point[2] <= MAX_CONTACT_Z_M
+            ]
+        joined = []
         for k, (a, b) in enumerate(zip(run, run[1:])):
             start, end = a["time"] + shifts[k], b["time"] + shifts[k + 1]
             pa, pb, duration = touches[k], touches[k + 1], end - start
@@ -359,8 +366,7 @@ def _flights(
                 {"source": "ball", "frames": frames, "rmse": round(rmse, 4)}
                 if frames >= trajectory.MIN_FRAMES else {"source": "touches"}
             )
-            sent.add(a["id"])
-            arcs.append({
+            joined.append((a, b, {
                 "rally_id": a["rally_id"],
                 # The touch that sent the ball — what the flight is coloured by.
                 "label": a["label"],
@@ -371,9 +377,27 @@ def _flights(
                 "end": round(end, 3),
                 "points": [[round(float(v), 2) for v in p] for p in camera.arc(pa, pb, duration, ARC_SAMPLES)],
                 **evidence,
-            })
+            }))
+        return joined, points
+
+    lost: list[dict] = []
+    for run in runs:
+        joined, points = fit(run)
+        # A turn stands only on the flight into it: without that, the
+        # flight it splits is fitted whole.
+        gone = [e for e in run if "turn_of" in e and not any(b is e for _, b, _ in joined)]
+        if gone:
+            lost += gone
+            joined, points = fit([e for e in run if not any(e is g for g in gone)])
+        for e, point in points:
+            e["ball_3d"] = point
+        for a, _, arc in joined:
+            sent.add(a["id"])
+            arcs.append(arc)
         advance()
     if open_flights:
+        events = [e for e in events if not any(e is g for g in lost)]
+        total -= len(lost)
         for a, b in zip(events, [*events[1:], None]):
             # A landing sends nothing: what follows it is a bounce.
             if a["id"] not in sent and a["ball_3d"] is not None and a["rally_id"] is not None and a["label"] not in END_LABELS:
