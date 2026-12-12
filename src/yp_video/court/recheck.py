@@ -8,12 +8,13 @@ tell an action that cannot be right — and the actions are revised.
   rules filled in more than GROUND_OFF_LANDING_S off that landing, and a net
   contact they filled in while the ball flew over the net's top.
 - C2, sides: a set whose previous touch was on the other side of the net
-  is a receive. Each touch's side is told by two signals that must agree,
-  each at least SIDE_MARGIN_M off the net: its ball's 3D point and its
-  player's feet — a ball point alone can sit across the net when the arc
-  into it was fitted wrong. A touch without feet (none detected, or placed
-  off court) is told by its ball alone: skipping those lost right
-  relabels and no wrong one (item 8).
+  is a receive. Each touch's side is told by two independent signals, its
+  ball's 3D point and its player's feet: a signal within SIDE_MARGIN_M of
+  the net tells no side, the ball must tell one, and the feet, where they
+  tell one, must agree — a ball point alone can sit across the net when the
+  arc into it was fitted wrong, and feet at the net are as often the
+  player reaching across it (item 8: feet near the net as a veto undid
+  right relabels; with them abstaining, errors 955 → 947 on 12 matches).
 - C3, speed: two consecutive events the ball cannot have flown between
   (UNREACHABLE_SPEED_MPS, after PLACEMENT_ERROR_M off at each end) lose one
   — the non-spike of a spike pair, else the lower score; neither when an
@@ -198,17 +199,21 @@ def recheck(
 
 
 def _side(event: Mapping, net_x: float) -> bool | None:
-    """Whether the event was past the net (court x over `net_x`), told by its
-    ball's 3D point and, when it has them, its player's feet (`court_xy`)
-    alike, each at least SIDE_MARGIN_M off the net; None when they disagree,
-    either is too near the net, or there is no ball point."""
-    if event["ball_3d"] is None:
+    """Whether the event was past the net (court x over `net_x`): the side
+    its ball's 3D point tells, unless its player's feet (`court_xy`) tell the
+    other. A point within SIDE_MARGIN_M of the net tells no side; None when
+    the ball tells none or the two disagree."""
+    ball = _told(event["ball_3d"], net_x)
+    feet = _told(event["court_xy"], net_x)
+    return None if ball is None or (feet is not None and feet != ball) else ball
+
+
+def _told(point: Sequence[float] | None, net_x: float) -> bool | None:
+    """The side of the net a court point is on; None without a point or
+    within SIDE_MARGIN_M of the net."""
+    if point is None or abs(point[0] - net_x) < SIDE_MARGIN_M:
         return None
-    xs = [event["ball_3d"][0]] + ([event["court_xy"][0]] if event["court_xy"] is not None else [])
-    sides = {x > net_x for x in xs}
-    if len(sides) > 1 or any(abs(x - net_x) < SIDE_MARGIN_M for x in xs):
-        return None
-    return sides.pop()
+    return point[0] > net_x
 
 
 def _rally_at(events: Sequence[Mapping], time: float) -> int | None:

@@ -170,8 +170,10 @@ def test_c2_a_set_after_a_touch_across_the_net_is_a_receive(set_x, label):
     # The receive's ball placed across the net, its player's feet on the
     # set's side: the arc into it was fitted wrong, nothing is relabelled.
     ((14.0, 3.0), (14.0, 3.0), "set"),
-    # Feet near the net say nothing either.
-    ((9.5, 3.0), (14.0, 3.0), "set"),
+    # Feet near the net tell no side: the ball decides (2026-1116-C-02
+    # f20324, a receive whose player stood at the net).
+    ((9.5, 3.0), (14.0, 3.0), "receive"),
+    ((4.0, 3.0), (9.2, 3.0), "receive"),
     # The set's own feet back on the receive's side.
     ((4.0, 3.0), (4.0, 3.0), "set"),
     # No feet (none detected, or off court): the ball alone.
