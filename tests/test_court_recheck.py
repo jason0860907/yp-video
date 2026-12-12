@@ -52,11 +52,13 @@ EMPTY = {"fps": FPS, "frames": {}}
 
 
 def _event(frame, label, p, *, rally=1, fps=FPS, **extra):
-    """A placed event as compute leaves it, with the analysis' score/rule."""
+    """A placed event as compute leaves it, with the analysis' score/rule;
+    the player's feet under the ball unless `court_xy` says otherwise."""
     p = None if p is None else [float(v) for v in p]
     return {
         "id": f"f{frame}", "frame": frame, "time": round(frame / fps, 3), "rally_id": rally, "label": label,
-        "ball_image": list(SEE(p)) if p is not None else None, "ball_3d": p, **({"score": 0.9} | extra),
+        "ball_image": list(SEE(p)) if p is not None else None, "ball_3d": p,
+        "court_xy": p[:2] if p is not None else None, **({"score": 0.9} | extra),
     }
 
 
@@ -162,6 +164,27 @@ def test_c2_a_set_after_a_touch_across_the_net_is_a_receive(set_x, label):
     assert out[1]["label"] == label
     assert ("revised_by" in out[1]) == (label == "receive")
     assert events[1]["label"] == "set"  # the input is not changed
+
+
+@pytest.mark.parametrize(("receive_feet", "set_feet", "label"), [
+    # The receive's ball placed across the net, its player's feet on the
+    # set's side: the arc into it was fitted wrong, nothing is relabelled.
+    ((14.0, 3.0), (14.0, 3.0), "set"),
+    # Feet near the net say nothing either.
+    ((9.5, 3.0), (14.0, 3.0), "set"),
+    # The set's own feet back on the receive's side.
+    ((4.0, 3.0), (4.0, 3.0), "set"),
+    # No feet (none detected, or off court): the ball alone.
+    (None, (14.0, 3.0), "receive"),
+    (None, None, "receive"),
+])
+def test_c2_both_touches_sides_by_ball_and_feet(receive_feet, set_feet, label):
+    events = [
+        _event(30, "receive", (4.0, 3.0, 1.0), court_xy=receive_feet),
+        _event(60, "set", (14.0, 3.0, 2.5), court_xy=set_feet),
+    ]
+    out = recheck.recheck(events, EMPTY, CALIBRATION, dropped=[], protected=())
+    assert out[1]["label"] == label
 
 
 # ── C3: two touches the ball cannot fly between ─────────────────────────

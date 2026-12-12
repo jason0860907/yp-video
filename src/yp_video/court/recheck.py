@@ -7,8 +7,13 @@ tell an action that cannot be right — and the actions are revised.
   the ball's own flight from the last touch came down; drop a ground the
   rules filled in more than GROUND_OFF_LANDING_S off that landing, and a net
   contact they filled in while the ball flew over the net's top.
-- C2, sides: a set whose previous touch was on the other side of the net,
-  both at least SIDE_MARGIN_M off it, is a receive.
+- C2, sides: a set whose previous touch was on the other side of the net
+  is a receive. Each touch's side is told by two signals that must agree,
+  each at least SIDE_MARGIN_M off the net: its ball's 3D point and its
+  player's feet — a ball point alone can sit across the net when the arc
+  into it was fitted wrong. A touch without feet (none detected, or placed
+  off court) is told by its ball alone: skipping those lost right
+  relabels and no wrong one (item 8).
 - C3, speed: two consecutive events the ball cannot have flown between
   (UNREACHABLE_SPEED_MPS, after PLACEMENT_ERROR_M off at each end) lose one
   — the non-spike of a spike pair, else the lower score; neither when an
@@ -160,12 +165,10 @@ def recheck(
     relabel = []
     for ia, ib in zip(touches, touches[1:]):
         a, b = events[ia], events[ib]
-        if (
-            b["label"] == "set" and b["id"] not in protected and a["rally_id"] is not None
-            and a["rally_id"] == b["rally_id"] and a["ball_3d"] is not None and b["ball_3d"] is not None
-            and (a["ball_3d"][0] > net_x) != (b["ball_3d"][0] > net_x)
-            and min(abs(a["ball_3d"][0] - net_x), abs(b["ball_3d"][0] - net_x)) >= SIDE_MARGIN_M
-        ):
+        if b["label"] != "set" or b["id"] in protected or a["rally_id"] is None or a["rally_id"] != b["rally_id"]:
+            continue
+        side_a, side_b = _side(a, net_x), _side(b, net_x)
+        if side_a is not None and side_b is not None and side_a != side_b:
             relabel.append(ib)
 
     # C3: two events no ball flies between.
@@ -192,6 +195,20 @@ def recheck(
         events[i] |= {"label": "receive", "revised_by": "C2"}
     out = [e for i, e in enumerate(events) if i not in gone] + added
     return sorted(out, key=lambda e: e["time"])
+
+
+def _side(event: Mapping, net_x: float) -> bool | None:
+    """Whether the event was past the net (court x over `net_x`), told by its
+    ball's 3D point and, when it has them, its player's feet (`court_xy`)
+    alike, each at least SIDE_MARGIN_M off the net; None when they disagree,
+    either is too near the net, or there is no ball point."""
+    if event["ball_3d"] is None:
+        return None
+    xs = [event["ball_3d"][0]] + ([event["court_xy"][0]] if event["court_xy"] is not None else [])
+    sides = {x > net_x for x in xs}
+    if len(sides) > 1 or any(abs(x - net_x) < SIDE_MARGIN_M for x in xs):
+        return None
+    return sides.pop()
 
 
 def _rally_at(events: Sequence[Mapping], time: float) -> int | None:
