@@ -1020,6 +1020,10 @@ WON_STATS = {
     "blocked": "block.kill",
     "chance_ball_error": "attack.in",
 }
+#: The loss reasons that are the winner's ace, kill or block seen from the
+#: loser's side: the winner's point, never the loser's own error, whether or
+#: not that strike was detected and credited.
+EARNED_REASONS = frozenset(reason for reason, stat in WON_STATS.items() if stat in WINNING_STATS)
 #: The strike each credit goes to, when the loser's deciding touch failed on
 #: it: a winner's touch of another kind (its strike went undetected, e.g. a
 #: set tracked to where sets are hit) is credited nothing.

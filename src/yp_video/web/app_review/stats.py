@@ -12,7 +12,7 @@ from collections import Counter
 from typing import Literal, TypedDict
 
 from yp_video.contracts.action import ACTION_LABELS_ORDERED, ACTOR_LABELS
-from yp_video.court.loss_rule import WINNING_STATS
+from yp_video.court.loss_rule import EARNED_REASONS
 
 from .models import Rally, TeamSides
 
@@ -145,9 +145,6 @@ def summary(
                 stats[clip["stat"]] = stats.get(clip["stat"], 0) + 1
 
     rally_by_index = {r.index: r for r in rallies}
-    # Rallies the winner's touch is credited with (an ace or a kill): the
-    # loser's failed touch on them is no error of the loser's own.
-    credited = {c["rally_index"] for c in preview["actions"] if c["stat"] in WINNING_STATS}
     points = []
     for clip in preview["scores"]:
         if clip["player"] and clip["deciding_effect"]:
@@ -161,7 +158,6 @@ def summary(
                 "losing_team": team(sides, lost, rally.index) if rally else None,
                 "reason": clip["loss_reason"],
                 "losing_stat": clip["losing_stat"],
-                "credited": clip["rally_index"] in credited,
             }
         )
     has_teams = any(p["losing_team"] for p in points)
@@ -230,7 +226,8 @@ def summary(
             Counter(
                 p["losing_stat"].split(".")[0]
                 for p in points
-                if p["losing_team"] == "them" and p["losing_stat"] and not p["credited"]
+                # An ace, kill or block of ours is our point, not their error.
+                if p["losing_team"] == "them" and p["losing_stat"] and p["reason"] not in EARNED_REASONS
             )
         ),
     }

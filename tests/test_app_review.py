@@ -900,10 +900,11 @@ def test_a_users_other_reason_sets_the_rules_touch_and_sheet_aside():
     assert project(b)["scores"][0]["deciding_effect"] == "lost"
 
 
-def test_opponent_errors_leave_out_points_we_won_with_an_ace_or_kill():
+def test_opponent_errors_leave_out_points_we_won_with_an_ace_kill_or_block():
     b = bundle(
-        [("serve", 10), ("receive", 11), ("serve", 21), ("receive", 22), ("set", 23), ("spike", 24)],
-        rallies=((1, 9, 14), (2, 20, 26)),
+        [("serve", 10), ("receive", 11), ("serve", 21), ("receive", 22), ("set", 23), ("spike", 24),
+         ("receive", 31), ("set", 32), ("spike", 33)],
+        rallies=((1, 9, 14), (2, 20, 26), (3, 30, 35)),
         corrections={"team_sides": {"start": "near", "switches": []}},
         rule=rule_blob(
             # Our ace their reception touched: our point, not their error.
@@ -915,6 +916,11 @@ def test_opponent_errors_leave_out_points_we_won_with_an_ace_or_kill():
              "deciding": {"event_id": "f720", "effect": "lost"},
              "stats": [{"event_id": "f630", "stat": "serve.in"}, {"event_id": "f660", "stat": "receive.attack"},
                        {"event_id": "f690", "stat": "set.good"}, {"event_id": "f720", "stat": "attack.error"}]},
+            # Our block, undetected (no block.kill filed): still our point, not their error.
+            {"rally_index": 3, "winner": "near", "loss_reason": "blocked",
+             "deciding": {"event_id": "f990", "effect": "lost"},
+             "stats": [{"event_id": "f930", "stat": "receive.attack"}, {"event_id": "f960", "stat": "set.good"},
+                       {"event_id": "f990", "stat": "attack.blocked"}]},
         ),
     )
     assert project(b)["stats"]["opponent_errors"] == {"attack": 1}
