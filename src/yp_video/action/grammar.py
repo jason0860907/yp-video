@@ -3,8 +3,10 @@ events and fixes touch kinds in the action pass's output.
 
 Rules, applied in this order, each only when its key is in ``thresholds``:
 
-- ``serve_fill``: a rally's first touch must be a serve; when it is not, add
-  the best serve frame between the padded rally start and that touch.
+- ``serve_fill`` / ``serve_relabel``: a rally's first touch (by frame) must
+  be a serve. When it is not, add the best serve frame between the padded
+  rally start and that touch; failing that, relabel that touch a serve (a
+  jump serve spotted as a spike).
 - ``receive_fill`` / ``receive_relabel``: after a serve or a spike the next
   touch is a receive (or a block). When it is a set or a spike, add the best
   receive frame in the gap; failing that, relabel that set/spike a receive.
@@ -43,6 +45,7 @@ from yp_video.contracts.action import ACTOR_LABELS, END_LABELS
 #: Each rule, with the classes whose score columns it reads.
 RULE_LABELS: dict[str, tuple[str, ...]] = {
     "serve_fill": ("serve",),
+    "serve_relabel": ("serve",),
     "receive_fill": ("receive",),
     "receive_relabel": ("receive",),
     "set_relabel": ("set",),
@@ -151,12 +154,17 @@ def apply(
         return sorted((e for e in out + added if e["label"] in TOUCHES), key=lambda e: e["frame"])
 
     # ---- touches ----
-    if "serve_fill" in tau:
-        originals = [e for e in out if e["label"] in TOUCHES]
+    if "serve_fill" in tau or "serve_relabel" in tau:
+        # By frame: the pass lists events grouped by label.
+        originals = sorted((e for e in out if e["label"] in TOUCHES), key=lambda e: e["frame"])
         for a, b in spans:
             first = next((e for e in originals if a * fps <= e["frame"] <= b * fps), None)
-            if first is not None and first["label"] != "serve":
-                fill("serve", "serve_fill", int(a * fps), first["frame"] - tol)
+            if first is None or first["label"] == "serve":
+                continue
+            if "serve_fill" in tau and fill("serve", "serve_fill", int(a * fps), first["frame"] - tol):
+                continue
+            if "serve_relabel" in tau and class_score(first["frame"], "serve") >= tau["serve_relabel"]:
+                first.update(label="serve", rule="serve_relabel")
     if "receive_fill" in tau or "receive_relabel" in tau:
         seq = touch_sequence()
         for a, b in zip(seq, seq[1:]):

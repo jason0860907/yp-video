@@ -57,6 +57,33 @@ def test_serve_fill_below_threshold_adds_nothing() -> None:
     assert _summary(out.events) == _summary(events)
 
 
+def test_serve_fill_reads_the_first_touch_by_frame() -> None:
+    """The pass lists events grouped by label: the first listed touch (a
+    receive) is not the rally's first (a jump serve spotted as a spike)."""
+    events = [_ev(200, "receive"), _ev(150, "spike")]
+    out = _run(events, {(149, "serve"): 0.5, (100, "serve"): 0.2}, {"serve_fill": 0.08})
+    assert _summary(out.events) == [(100, "serve", "serve_fill"), (150, "spike", None), (200, "receive", None)]
+
+
+def test_serve_relabel_turns_a_first_touch_into_the_serve() -> None:
+    events = [_ev(150, "spike"), _ev(200, "receive")]
+    out = _run(events, {(150, "serve"): 0.3}, {"serve_fill": 0.08, "serve_relabel": 0.08})
+    assert _summary(out.events) == [(150, "serve", "serve_relabel"), (200, "receive", None)]
+    assert out.events[0]["score"] == 0.9
+
+
+def test_serve_relabel_only_when_nothing_was_filled() -> None:
+    events = [_ev(150, "spike"), _ev(200, "receive")]
+    out = _run(events, {(100, "serve"): 0.3, (150, "serve"): 0.3}, {"serve_fill": 0.08, "serve_relabel": 0.08})
+    assert _summary(out.events) == [(100, "serve", "serve_fill"), (150, "spike", None), (200, "receive", None)]
+
+
+def test_serve_relabel_below_threshold_keeps_the_touch() -> None:
+    events = [_ev(150, "spike"), _ev(200, "receive")]
+    out = _run(events, {(150, "serve"): 0.05}, {"serve_relabel": 0.08})
+    assert _summary(out.events) == _summary(events)
+
+
 def test_receive_fill_adds_a_receive_between_serve_and_set() -> None:
     events = [_ev(100, "serve"), _ev(200, "set"), _ev(250, "spike")]
     out = _run(events, {(150, "receive"): 0.2}, {"receive_fill": 0.05, "receive_relabel": 0.08})
