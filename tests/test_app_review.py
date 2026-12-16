@@ -17,7 +17,7 @@ def correction(key, **values):
 
 def bundle(events=(), rallies=((1, 9, 20),), **changes):
     corr = {
-        "schema_version": "8.0",
+        "schema_version": "9.0",
         "match_id": "match",
         "updated_at": "now",
         "roster": [],

@@ -142,7 +142,7 @@ class IdentificationCorrection(Artifact):
     apart_units: list[tuple[str, str]] | None = None
 
 
-CORRECTIONS_VERSION = "8.0"
+CORRECTIONS_VERSION = "9.0"
 
 
 class TeamSides(Artifact):
@@ -161,7 +161,7 @@ class MatchSets(Artifact):
 
 
 class Corrections(Artifact):
-    schema_version: Literal["8.0"]
+    schema_version: Literal["9.0"]
     match_id: str
     updated_at: str
     roster: list[Roster]

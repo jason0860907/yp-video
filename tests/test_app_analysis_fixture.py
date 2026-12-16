@@ -67,7 +67,7 @@ def fixture_bundle(f: dict) -> Bundle:
                 for rally, r in zip(rallies, f["rallies"], strict=True)
             ],
             "corrections": {
-                "schema_version": "8.0",
+                "schema_version": "9.0",
                 "match_id": "match",
                 "updated_at": "now",
                 "roster": [{**p, "position": ""} for p in f["roster"]],
