@@ -64,3 +64,18 @@ def test_positions_that_agree_keep_the_court():
     own = judge.decide([_fit(THETA, 1000.0)], SIZE, 400, NO_FEET)
     d = judge.agree(own, own, [own.pick], [("p1", pinhole.hom_of(THETA, SIZE), 1.0, None)], SIZE, 400, NO_FEET)
     assert d.decision == "ACCEPT" and d.why.startswith("positions agree (own, p1)")
+
+
+def test_one_tripod_takes_this_views_best_of_both():
+    """Another accepted position on the same tripod whose court settles here 39 px from this view's
+    own answer: one court, so this view keeps whichever of the two its own evidence scores higher."""
+    turned = look_at((-4.0, -5.0, 2.4), target=(9.7, 4.5, 0.0))
+    assert judge.FAR_PX < judge.apart(pinhole.hom_of(THETA, SIZE), pinhole.hom_of(turned, SIZE), SIZE, 400) < 2 * judge.FAR_PX
+    vote = [("p1", pinhole.hom_of(turned, SIZE), 1.0, judge.center(turned))]
+    own = judge.decide([_fit(THETA, 1000.0)], SIZE, 400, NO_FEET)
+    better = _fit(turned, 1200.0)
+    d = judge.agree(own, own, [own.pick, better], vote, SIZE, 400, NO_FEET)
+    assert d.decision == "ACCEPT" and d.why.startswith("positions agree (own, p1)")
+    assert d.pick is better
+    worse = _fit(turned, 800.0)
+    assert judge.agree(own, own, [own.pick, worse], vote, SIZE, 400, NO_FEET).pick is own.pick

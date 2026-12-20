@@ -269,7 +269,9 @@ def agree(own: Decision, D: Decision, fits, votes, size, top, feet) -> Decision:
     decision over its own candidates. ``votes``: (name, court hom here, weight, camera centre or None).
     Votes within FAR_PX of each other, or whose cameras stand in one place (same_place: a phone turned
     on its tripod keeps its place while the view moves the most), are one court; the court with more
-    weight than any other wins, and this position's answer becomes the best fit, not struck, near it.
+    weight than any other wins, and this position's answer becomes the best fit, not struck, near it;
+    when this position is in the winning court with an accepted one settling here more than FAR_PX
+    from its own answer (one tripod, two precisions), near either of them.
     A court is accepted this way only with a position accepted on its own behind it, and when this view
     holds it too: ``D``, the decision over all candidates carried ones included, accepts it, or the fit
     is not contradicted (floor paint, or a tape that runs on and a post). Two accepted positions that
@@ -304,7 +306,15 @@ def agree(own: Decision, D: Decision, fits, votes, size, top, feet) -> Decision:
         return own
     strong = next(v for v in win if v[2] == max(x[2] for x in win))   # the group's strongest vote
     ref = strong[1]
-    if mine and mine[0] in win and apart(mine[0][1], ref, size, top) <= FAR_PX:
+    # accepted positions in this one's group (one tripod) whose courts settle here apart from its own:
+    # one court, so this view's best fit near any of them, not its own answer by default
+    split = [v for v in win if v[0] and v[2] == 1.0 and apart(mine[0][1], v[1], size, top) > FAR_PX] \
+        if mine and mine[0] in win else []
+    if split and own.decision == "ACCEPT":
+        near = [f for f in fits if min(apart(v[1], hom(f), size, top) for v in [mine[0], *split]) <= FAR_PX
+                and impossible(f, size, feet) is None]
+        pick = max([*near, own.pick], key=lambda f: f[0])
+    elif mine and mine[0] in win and apart(mine[0][1], ref, size, top) <= FAR_PX:
         if own.decision == "ACCEPT":
             return own._replace(why=(f"positions agree ({names(win)}): " if len(win) > 1 else "") + own.why)
         pick = own.pick
