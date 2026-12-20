@@ -8,7 +8,7 @@ user drew along the paint to place them, so a later fix starts from them.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -40,6 +40,9 @@ class Calibration(BaseModel):
     #: whose crossings the marks snap to. A marking aid: nothing is derived
     #: from them.
     guides: list[tuple[FramePoint, FramePoint]] = Field(default_factory=list)
+    #: Whether the auto fit or a person placed the marks; a calibration that
+    #: does not say is a person's.
+    source: Literal["auto", "user"] = "user"
 
 
 def annotation_path(stem: str) -> Path:
