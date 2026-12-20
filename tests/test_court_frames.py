@@ -66,3 +66,20 @@ def test_span_frames_hands_out_kept_images_only():
         got = list(items)
     kept = {p.frame: p.image for p in got if p.image is not None}
     assert sorted(kept) == [4, 10] and kept[4].shape == (180, 320, 3) and int(kept[10][0, 0, 0]) == 10
+
+
+def test_court_frames_that_fail_to_save_cost_the_court_only(tmp_path, monkeypatch, caplog):
+    """A kept frame that cannot be written leaves no court frames (not last tracking's), and tracking goes on."""
+    import logging
+
+    from yp_video.tracklets import tracking
+    monkeypatch.setattr(store, "TRACKS_DIR", tmp_path)
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    store.save_court_frames("v", [(30, 1.0, image)])
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(tracking, "save_court_frames", full)
+    with caplog.at_level(logging.ERROR):
+        tracking.keep_court_frames("v", [(60, 2.0, image)])
+    assert store.load_court_frames("v") == [] and "court frames" in caplog.text

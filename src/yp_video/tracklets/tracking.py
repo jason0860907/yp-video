@@ -37,6 +37,7 @@ extraction/links.py.
 
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
@@ -51,6 +52,7 @@ from yp_video.person.seg import SEG_WEIGHTS
 from yp_video.person.seg_batch import BatchSegDetector, SpanFrame, span_frames
 from yp_video.tracklets import gta
 from yp_video.tracklets.store import (
+    court_frames_path,
     save_court_frames,
     save_span_detections,
     save_track_masks,
@@ -95,6 +97,19 @@ _detector = BatchSegDetector("RFDETRSegMedium", BATCH_SIZE)
 
 #: Frames kept for the court fit (court/autocal.py), spread over the rallies.
 COURT_FRAMES = 48
+
+
+log = logging.getLogger(__name__)
+
+
+def keep_court_frames(stem: str, frames: list[tuple[int, float, np.ndarray]]) -> None:
+    """save_court_frames; a failure costs the court only (no frames, not an earlier tracking's),
+    never the tracking."""
+    try:
+        save_court_frames(stem, frames)
+    except Exception as exc:  # noqa: BLE001 — the court is auxiliary to tracking
+        log.error("court frames of %s not kept: %s", stem, exc)
+        court_frames_path(stem).unlink(missing_ok=True)
 
 
 def court_frame_picks(spans: list[tuple[int, int, int]], stride: int, n: int = COURT_FRAMES) -> list[int]:
@@ -271,6 +286,6 @@ def track_video(
     # Masks land first: the jsonl's mtime is what downstream caches key on,
     # so a reader never sees new tracks with the old masks.
     save_track_masks(stem, (MASK_H, MASK_W), masks_store)
-    save_court_frames(stem, court_frames)
+    keep_court_frames(stem, court_frames)
     write_jsonl(tracks_path(stem), header, records)
     return counts
