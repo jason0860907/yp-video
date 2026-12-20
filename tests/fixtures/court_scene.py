@@ -48,10 +48,10 @@ def _polyline(img, theta, a, b, size, colour, thickness, n=400):
         if ok and np.all(np.abs(p) < 1e5):
             run.append(p)
         elif run:
-            cv2.polylines(img, [np.int32(run)], False, colour, thickness, cv2.LINE_AA)
+            cv2.polylines(img, [np.int32(np.round(np.array(run) * 16))], False, colour, thickness, cv2.LINE_AA, shift=4)
             run = []
     if run:
-        cv2.polylines(img, [np.int32(run)], False, colour, thickness, cv2.LINE_AA)
+        cv2.polylines(img, [np.int32(np.round(np.array(run) * 16))], False, colour, thickness, cv2.LINE_AA, shift=4)
 
 
 def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=True, tape_offset=0.0):
@@ -70,8 +70,9 @@ def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=Tr
     _polyline(img, theta, (9, -0.5, top_h), (9, 9.5, top_h), size, PAINT_BGR, 5)
     _polyline(img, theta, (9, -0.5, top_h - 1), (9, 9.5, top_h - 1), size, (215, 215, 215), 3)
     if posts:
-        for y in (-1.0, 10.0):
-            _polyline(img, theta, (9, y, 0), (9, y, top_h + 0.1), size, POST_BGR, 16, n=50)
+        for y in (-1.0, 10.0):                     # a flat-ended upright 16 cm thick, foot on the floor
+            quad, _ = _image(theta, [(9, y - 0.08, 0), (9, y + 0.08, 0), (9, y + 0.08, top_h + 0.1), (9, y - 0.08, top_h + 0.1)], size)
+            cv2.fillConvexPoly(img, np.int32(np.round(quad * 16)), POST_BGR, cv2.LINE_AA, shift=4)
     img = cv2.GaussianBlur(img, (0, 0), 0.7)
     if feet is None:
         feet = [(x, y) for x in (3.0, 6.0, 7.5) for y in (2.0, 7.0)] + [(x, y) for x in (10.5, 12.0, 15.0) for y in (2.0, 7.0)]

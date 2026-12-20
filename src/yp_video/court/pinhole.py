@@ -80,3 +80,11 @@ def cam_from_hom(hom: np.ndarray, size: tuple[int, int]) -> np.ndarray | None:
 def plausible_camera(theta: np.ndarray) -> bool:
     c = center(theta)
     return CAMERA_Z[0] < c[2] < CAMERA_Z[1] and np.linalg.norm(c[:2] - [COURT_LENGTH / 2, COURT_WIDTH / 2]) < CAMERA_REACH
+
+
+def normals(theta: np.ndarray, pts: np.ndarray, dirs: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Unit image normal of each court line at each sample (``dirs``: the line's court direction)."""
+    a = project(theta, pts, size)
+    t = project(theta, pts + 0.05 * dirs, size) - a
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    return np.c_[-t[:, 1], t[:, 0]]

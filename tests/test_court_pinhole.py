@@ -34,3 +34,13 @@ def test_camera_inside_the_floor_is_not_plausible():
     assert pinhole.plausible_camera(look_at((9.0, -11.0, 2.5)))
     assert not pinhole.plausible_camera(look_at((9.0, -11.0, 0.1)))
     assert not pinhole.plausible_camera(look_at((9.0, -60.0, 2.5)))
+
+
+def test_normals_are_unit_and_across_the_line():
+    theta = look_at((9.0, -11.0, 2.5))
+    pts = np.array([[0, 0, 0], [9, 0, 0.0]])
+    dirs = np.tile([1.0, 0, 0], (2, 1))
+    n = pinhole.normals(theta, pts, dirs, SIZE)
+    along = pinhole.project(theta, pts + 0.05 * dirs, SIZE) - pinhole.project(theta, pts, SIZE)
+    assert np.allclose(np.linalg.norm(n, axis=1), 1)
+    assert np.allclose((n * along).sum(axis=1), 0, atol=1e-9)
