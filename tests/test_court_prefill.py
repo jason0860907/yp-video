@@ -88,3 +88,61 @@ def test_court_job_writes_evidence(tmp_path, monkeypatch):
     assert auto["positions"][0]["decision"] == "accept"
     assert sorted(p.name for p in (tmp_path / "ev").iterdir()) == ["0.jpg", "0.json"]
     assert 0 < evidence.load(tmp_path / "ev", 0).top < 1080
+
+
+def _hangs_with_child(pidfile):
+    """A court that started a worker of its own (autocal's pool) and hangs."""
+    import subprocess
+    import sys
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    open(pidfile, "w").write(str(child.pid))
+    time.sleep(60)
+
+
+def _gone(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+def test_court_ends_with_identify_killed(tmp_path):
+    """identify killed outright (job cancelled, worker restarted): its court and the court's
+    workers end too, long before the court's own deadline."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+    pidfile = tmp_path / "grandchild"
+    parent = subprocess.Popen([sys.executable, "-c", (
+        "import sys, time; sys.path.insert(0, sys.argv[1]);"
+        "from test_court_prefill import _hangs_with_child; from yp_video.extraction import court_prefill as cp;"
+        "run = cp.CourtRun(_hangs_with_child, sys.argv[2], timeout=60); print(run.process.pid, flush=True); time.sleep(60)"),
+        str(Path(__file__).parent), str(pidfile)], stdout=subprocess.PIPE, text=True)
+    court = int(parent.stdout.readline())
+    t0 = time.time()
+    while not pidfile.exists() or not pidfile.read_text():
+        assert time.time() - t0 < 20
+        time.sleep(0.1)
+    worker = int(pidfile.read_text())
+    os.kill(parent.pid, signal.SIGKILL)
+    parent.wait()
+    t0 = time.time()
+    while not (_gone(court) and _gone(worker)):
+        assert time.time() - t0 < 10, "court outlived identify"
+        time.sleep(0.2)
+
+
+def test_court_that_cannot_start_is_no_court(monkeypatch, caplog):
+    from multiprocessing.context import SpawnProcess
+
+    def refuse(self):
+        raise OSError(11, "Resource temporarily unavailable")
+    monkeypatch.setattr(SpawnProcess, "start", refuse)
+    with caplog.at_level(logging.ERROR):
+        run = cp.CourtRun(_gives, {"main": 0})
+        assert run.result() is None
+        run.cancel()
+    assert "could not start" in caplog.text

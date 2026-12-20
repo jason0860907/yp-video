@@ -6,7 +6,7 @@ where the players stand. A video tracked before those frames were kept has no co
 tracked again.
 
 Identify runs the fit in a process of its own beside its GPU stages (CourtRun): a court that fails
-or hangs costs the court, never the identification.
+or hangs costs the court, never the identification; a court whose identify was killed ends itself.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import threading
 import time
 from multiprocessing import get_context
 
@@ -65,8 +66,21 @@ def main_fields(auto: dict | None) -> tuple[list, dict]:
     return main["guides"], main["points"] if main["decision"] == "accept" else {}
 
 
-def _child(conn, target, args) -> None:
+#: The court ends itself this long after identify's deadline, should identify not have ended it.
+_GRACE_S = 5.0
+
+
+def _watch(parent: int, deadline: float) -> None:
+    """End the court's group once identify is gone (killed, so it never ended the court) or the
+    deadline has passed (CLOCK_MONOTONIC is system-wide on Linux)."""
+    while os.getppid() == parent and time.monotonic() < deadline:
+        time.sleep(0.5)
+    os.killpg(0, signal.SIGKILL)
+
+
+def _child(conn, target, args, deadline) -> None:
     os.setpgrp()   # its own group: ending it ends the workers it spawns (autocal's pool) too
+    threading.Thread(target=_watch, args=(os.getppid(), deadline + _GRACE_S), daemon=True).start()
     try:
         conn.send(("ok", target(*args)))
     except BaseException as exc:  # noqa: BLE001 — handed to the parent, which logs it
@@ -83,13 +97,20 @@ class CourtRun:
     def __init__(self, target, *args, timeout: float = COURT_TIMEOUT_S):
         ctx = get_context("spawn")
         self._conn, child = ctx.Pipe(duplex=False)
-        self.process = ctx.Process(target=_child, args=(child, target, args), name="court")
         self._deadline = time.monotonic() + timeout
         self._timeout = timeout
-        self.process.start()
+        self.process = ctx.Process(target=_child, args=(child, target, args, self._deadline), name="court")
+        try:
+            self.process.start()
+        except Exception as exc:  # noqa: BLE001 — no court, identify goes on
+            log.error("court fit could not start: %s", exc)
+            self.process = None
         child.close()
 
     def result(self):
+        if self.process is None:
+            self._conn.close()
+            return None
         try:
             if not self._conn.poll(max(0.0, self._deadline - time.monotonic())):
                 log.error("court fit timed out after %.0f s", self._timeout)
@@ -106,8 +127,10 @@ class CourtRun:
         return value
 
     def cancel(self) -> None:
-        """End the process and any it started (nothing when it is already gone)."""
+        """End the process and any it started (nothing when it is already gone or never started)."""
         self._conn.close()
+        if self.process is None:
+            return
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
         except ProcessLookupError:
