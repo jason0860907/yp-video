@@ -296,6 +296,50 @@ def score(hom: np.ndarray, distance: np.ndarray, top: float) -> float:
     return found - 0.5 * missed
 
 
+#: Homographies scored together by scores (bounds the (n, paint samples) arrays).
+SCORE_CHUNK = 4096
+
+
+def scores(homs: np.ndarray, distance: np.ndarray, top: float) -> np.ndarray:
+    """score for each of ``homs`` (n, 3, 3), bit for bit: what is per-sample is done for all at
+    once; each court's sums stay its own np.sum over the same values in the same order."""
+    out = np.full(len(homs), -np.inf)
+    for at in range(0, len(homs), SCORE_CHUNK):
+        out[at:at + SCORE_CHUNK] = _scores(homs[at:at + SCORE_CHUNK], distance, top)
+    return out
+
+
+def _scores(homs: np.ndarray, distance: np.ndarray, top: float) -> np.ndarray:
+    h, w = distance.shape
+    out = np.full(len(homs), -np.inf)
+    paint1 = np.c_[_PAINT, np.ones(len(_PAINT))]
+    p = np.stack([paint1 @ hom.T for hom in homs]) if len(homs) else np.empty((0, len(_PAINT), 3))
+    ahead = (p[..., 2] > 0).all(1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xy = p[..., :2] / p[..., 2:]
+    seen = (xy[..., 0] >= 0) & (xy[..., 0] < w) & (xy[..., 1] >= top) & (xy[..., 1] < h)
+    rows = np.flatnonzero(ahead & (seen.sum(1) >= 50))
+    rows = np.array([r for r in rows if abs(cv2.contourArea(
+        cv2.perspectiveTransform(_CORNERS.reshape(-1, 1, 2), homs[r]).reshape(-1, 2).astype(np.float32)))
+        >= MIN_COURT_AREA * w * h], int)
+    if not len(rows):
+        return out
+    xy, seen = xy[rows], seen[rows]
+    step = np.minimum(np.concatenate([np.hypot(*np.diff(xy, axis=1).transpose(2, 0, 1)),
+                                      np.zeros((len(rows), 1))], 1), 20.0)
+    row, k = np.nonzero(seen)                      # row-major: each court's samples in order
+    q = xy[row, k].astype(int)
+    cell = (q[:, 1] // SCORE_CELL) * w + q[:, 0] // SCORE_CELL
+    _, first = np.unique(row * (h * w) + cell, return_index=True)   # by court, then cell
+    hit = distance[q[first, 1], q[first, 0]] < HIT
+    value = step[row[first], k[first]]
+    bounds = np.searchsorted(row[first], np.arange(len(rows) + 1))
+    for i, r in enumerate(rows):
+        v, m = value[bounds[i]:bounds[i + 1]], hit[bounds[i]:bounds[i + 1]]
+        out[r] = float(v[m].sum()) - 0.5 * float(v[~m].sum())
+    return out
+
+
 def coverage(hom: np.ndarray, distance: np.ndarray, top: float) -> tuple[float, float]:
     """Image length of the court's paint in view (the floor, inside the
     frame) that lies on a segment, and that lies on none. Each SCORE_CELL-px

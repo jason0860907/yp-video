@@ -126,7 +126,9 @@ def paint_candidates(bg: np.ndarray, top: float, floor: np.ndarray | None, extra
     if len(families) < 2:
         return []
     distance = _distance(segs, size)
-    hyps = []
+    courts = [np.float32([[xa, 0], [xb, 0], [xa, COURT_WIDTH], [xb, COURT_WIDTH]])
+              for xa, xb in itertools.combinations(paint.ACROSS_X, 2)]
+    homs = []
     for along, across in (families, families[::-1]):
         for s0, s1 in itertools.permutations(along[: paint.ALONG], 2):
             for c0, c1 in itertools.permutations(across[: paint.ACROSS], 2):
@@ -134,10 +136,8 @@ def paint_candidates(bg: np.ndarray, top: float, floor: np.ndarray | None, extra
                 if (np.abs(corners[:, 2]) < 1e-9).any():
                     continue
                 image = (corners[:, :2] / corners[:, 2:]).astype(np.float32)
-                for xa, xb in itertools.combinations(paint.ACROSS_X, 2):
-                    court = np.float32([[xa, 0], [xb, 0], [xa, COURT_WIDTH], [xb, COURT_WIDTH]])
-                    hom = cv2.getPerspectiveTransform(court, image).astype(np.float64)
-                    hyps.append((paint.score(hom, distance, top), hom))
+                homs += [cv2.getPerspectiveTransform(court, image).astype(np.float64) for court in courts]
+    hyps = list(zip(paint.scores(np.array(homs).reshape(-1, 3, 3), distance, top), homs))
     hyps.sort(key=lambda x: -x[0])
     out = []
     for hm in paint.distinct(hyps, paint.REFINE_TOP):
