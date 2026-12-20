@@ -1,0 +1,80 @@
+"""A synthetic court scene for the court-finder tests: a camera placed by hand, and the
+background a tripod phone would see from it — floor, the seven painted lines, the net's top
+and bottom tapes, padded posts — with players' boxes and ground points on the court."""
+
+import cv2
+import numpy as np
+
+from yp_video.court.geometry import LINES
+
+FLOOR_BGR = (70, 115, 165)
+WALL_BGR = (95, 95, 90)
+PAINT_BGR = (235, 235, 235)
+POST_BGR = (200, 90, 20)
+
+
+def look_at(center, target=(9.0, 4.5, 0.0), focal_h=1.1, size=(1920, 1080)) -> np.ndarray:
+    """theta = (log f, rvec, tvec) of a pinhole at ``center`` (court metres) looking at ``target``."""
+    c, t = np.asarray(center, float), np.asarray(target, float)
+    z = (t - c) / np.linalg.norm(t - c)
+    x = np.cross(z, [0, 0, 1.0])
+    x /= np.linalg.norm(x)
+    rot = np.vstack([x, np.cross(z, x), z])
+    rv, _ = cv2.Rodrigues(rot)
+    return np.r_[np.log(focal_h * size[1]), rv.ravel(), -rot @ c]
+
+
+def _k(theta, size):
+    w, h = size
+    pp = theta[7:9] if len(theta) > 7 else (0.0, 0.0)
+    f = np.exp(theta[0])
+    return np.array([[f, 0, w / 2 + pp[0] * w], [0, f, h / 2 + pp[1] * h], [0, 0, 1.0]])
+
+
+def _image(theta, pts, size):
+    """Image points of ``pts`` and whether each lies in front of the camera."""
+    pts = np.asarray(pts, float)
+    rot, _ = cv2.Rodrigues(np.asarray(theta[1:4], float))
+    depth = (pts @ rot.T + theta[4:7])[:, 2]
+    xy, _ = cv2.projectPoints(pts, theta[1:4], theta[4:7], _k(theta, size), None)
+    return xy.reshape(-1, 2), depth > 0.3
+
+
+def _polyline(img, theta, a, b, size, colour, thickness, n=400):
+    t = np.linspace(0, 1, n)[:, None]
+    xy, front = _image(theta, np.asarray(a, float) * (1 - t) + np.asarray(b, float) * t, size)
+    run = []
+    for p, ok in zip(xy, front):
+        if ok and np.all(np.abs(p) < 1e5):
+            run.append(p)
+        elif run:
+            cv2.polylines(img, [np.int32(run)], False, colour, thickness, cv2.LINE_AA)
+            run = []
+    if run:
+        cv2.polylines(img, [np.int32(run)], False, colour, thickness, cv2.LINE_AA)
+
+
+def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=True, tape_offset=0.0):
+    """(background BGR, boxes (N,4) normalised, scores (N,), ground points (N,2) normalised).
+    ``feet``: court (x, y) metres where players stand (default: six each side). ``tape_offset``:
+    the tapes drawn this far (m, up) from ``net_h`` — a net the finder must not trust."""
+    w, h = size
+    img = np.full((h, w, 3), FLOOR_BGR, np.uint8)
+    horizon, _ = _image(theta, [[9 - 200, 4.5, 0], [9 + 200, 4.5, 0], [9, 4.5 - 200, 0], [9, 4.5 + 200, 0]], size)
+    wall = int(np.clip(horizon[:, 1].max() + 0.06 * h, 0, h))
+    img[:wall] = WALL_BGR
+    if paint:
+        for x0, y0, x1, y1 in LINES:
+            _polyline(img, theta, (x0, y0, 0), (x1, y1, 0), size, PAINT_BGR, 4)
+    top_h = net_h + tape_offset
+    _polyline(img, theta, (9, -0.5, top_h), (9, 9.5, top_h), size, PAINT_BGR, 5)
+    _polyline(img, theta, (9, -0.5, top_h - 1), (9, 9.5, top_h - 1), size, (215, 215, 215), 3)
+    if posts:
+        for y in (-1.0, 10.0):
+            _polyline(img, theta, (9, y, 0), (9, y, top_h + 0.1), size, POST_BGR, 16, n=50)
+    img = cv2.GaussianBlur(img, (0, 0), 0.7)
+    if feet is None:
+        feet = [(x, y) for x in (3.0, 6.0, 7.5) for y in (2.0, 7.0)] + [(x, y) for x in (10.5, 12.0, 15.0) for y in (2.0, 7.0)]
+    xy, _ = _image(theta, [(x, y, 0.0) for x, y in feet], size)
+    boxes = np.array([[(p[0] - 20) / w, (p[1] - 120) / h, (p[0] + 20) / w, p[1] / h] for p in xy])
+    return img, boxes, np.full(len(boxes), 0.9), xy / [w, h]
