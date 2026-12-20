@@ -25,6 +25,14 @@ def test_ambiguous_runner_up_asks():
     d = judge.decide([_fit(THETA, 1000.0), _fit(other, 860.0)], SIZE, 400, NO_FEET)
     assert d.decision == "ASK" and d.why.startswith("ambiguous")
     assert d.pick.score == 1000.0 and d.alts[0]["fit"].score == 860.0
+    assert np.allclose(d.rival, pinhole.hom_of(other, SIZE))
+
+
+def test_rival_is_never_a_struck_court():
+    inside = look_at((9.0, 4.0, 2.0), target=(17.0, 4.5, 0.0))     # the camera inside the court: struck
+    other = look_at((-6.0, -2.0, 2.4))
+    d = judge.decide([_fit(THETA, 1000.0), _fit(inside, 950.0), _fit(other, 870.0)], SIZE, 400, NO_FEET)
+    assert d.why.startswith("ambiguous") and np.allclose(d.rival, pinhole.hom_of(other, SIZE))
 
 
 def test_clear_winner_accepts():
@@ -49,6 +57,7 @@ def test_positions_that_disagree_are_asked_about():
     other = pinhole.hom_of(look_at((-6.0, -2.0, 2.4)), SIZE)
     d = judge.agree(own, own, [own.pick], [("p1", other, 1.0, None)], SIZE, 400, NO_FEET)
     assert d.decision == "ASK" and d.why.startswith("positions disagree")
+    assert np.allclose(d.rival, other)
 
 
 def test_positions_that_agree_keep_the_court():

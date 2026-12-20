@@ -41,11 +41,14 @@ ALTS = 3               # runners-up kept for the result
 
 class Decision(NamedTuple):
     """``alts``: up to ALTS runners-up apart from the pick and each other, as
-    {"fit", "struck" (why it contradicts the scene, or None), "ratio" (score against the pick's), "tag"}."""
+    {"fit", "struck" (why it contradicts the scene, or None), "ratio" (score against the pick's), "tag"}.
+    ``rival``: for a court asked about because another one is as likely, that other court's homography
+    (the strongest not contradicting the scene, or the other camera positions' court); else None."""
     decision: str
     why: str
     pick: Fit | None
     alts: list[dict]
+    rival: np.ndarray | None = None
 
 
 def deviation(a, b, size) -> float:
@@ -211,7 +214,8 @@ def decide(fits, size, top, feet) -> Decision:
     if q["net_len"] == 0:                                  # the floor alone does not place the centre line
         return ask("net out of view: " + tag)
     if standing:
-        return ask("ambiguous: " + tag)
+        rival = max((f for f in standing if id(f) not in struck), key=lambda f: f[0], default=None)
+        return ask("ambiguous: " + tag)._replace(rival=None if rival is None else hom(rival))
     return Decision("ACCEPT", tag + (f" (best court struck: {why_not[0]})" if pick is not fits[0] and fits[0] not in ok else "")
                     + (f" (net/posts outrank {ratio:.2f})" if rivals else ""), pick, shown)
 
@@ -288,7 +292,7 @@ def agree(own: Decision, D: Decision, fits, votes, size, top, feet) -> Decision:
                         and impossible(f, size, feet) is None]
                 pick = max(near + [own.pick], key=lambda f: f[0])
                 return own._replace(pick=pick, why=f"positions differ only in precision ({names(win)} | {names(rest[0])}), this view's best: " + tag_of(pick, size))
-            return own._replace(decision="ASK", why=f"positions disagree ({names(win)} | {names(rest[0])}): " + own.why)
+            return own._replace(decision="ASK", why=f"positions disagree ({names(win)} | {names(rest[0])}): " + own.why, rival=other[0][1])
         return own
     strong = next(v for v in win if v[2] == max(x[2] for x in win))   # the group's strongest vote
     ref = strong[1]

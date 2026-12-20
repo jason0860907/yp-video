@@ -54,15 +54,32 @@ def _polyline(img, theta, a, b, size, colour, thickness, n=400):
         cv2.polylines(img, [np.int32(np.round(np.array(run) * 16))], False, colour, thickness, cv2.LINE_AA, shift=4)
 
 
-def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=True, tape_offset=0.0):
+_TEXTURE = np.random.default_rng(7).integers(40, 230, (64, 256, 3)).astype(np.uint8)
+
+
+def _wall(theta, size, rows):
+    """The wall above row ``rows``: a pattern fixed to the viewing direction (azimuth, elevation), so a
+    camera turning on its tripod sees it move as a real wall does."""
+    w, _ = size
+    rot, _ = cv2.Rodrigues(np.asarray(theta[1:4], float))
+    v, u = np.mgrid[0:rows, 0:w].astype(np.float64)
+    ray = np.linalg.inv(_k(theta, size)) @ np.stack([u.ravel(), v.ravel(), np.ones(u.size)])
+    d = rot.T @ ray
+    az = np.arctan2(d[1], d[0]); el = np.arctan2(d[2], np.hypot(d[0], d[1]))
+    i = (np.floor(el / 0.03) % 64).astype(int); j = (np.floor(az / 0.03) % 256).astype(int)
+    return _TEXTURE[i, j].reshape(rows, w, 3)
+
+
+def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=True, tape_offset=0.0, wall_texture=False):
     """(background BGR, boxes (N,4) normalised, scores (N,), ground points (N,2) normalised).
     ``feet``: court (x, y) metres where players stand (default: six each side). ``tape_offset``:
-    the tapes drawn this far (m, up) from ``net_h`` — a net the finder must not trust."""
+    the tapes drawn this far (m, up) from ``net_h`` — a net the finder must not trust. ``wall_texture``:
+    a patterned wall (camera positions are told apart by the walls)."""
     w, h = size
     img = np.full((h, w, 3), FLOOR_BGR, np.uint8)
     horizon, _ = _image(theta, [[9 - 200, 4.5, 0], [9 + 200, 4.5, 0], [9, 4.5 - 200, 0], [9, 4.5 + 200, 0]], size)
     wall = int(np.clip(horizon[:, 1].max() + 0.06 * h, 0, h))
-    img[:wall] = WALL_BGR
+    img[:wall] = _wall(theta, size, wall) if wall_texture else WALL_BGR
     if paint:
         for x0, y0, x1, y1 in LINES:
             _polyline(img, theta, (x0, y0, 0), (x1, y1, 0), size, PAINT_BGR, 4)
