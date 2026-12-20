@@ -60,7 +60,7 @@ def deviation(a, b, size) -> float:
     if view.sum() < 3:
         view[:] = True
     return min(float(np.linalg.norm(pa[view] - cv2.perspectiveTransform(court, b @ s).reshape(-1, 2)[view], axis=1).mean())
-               for s in paint._SYMMETRIES)
+               for s in paint.SYMMETRIES)
 
 
 def distinct(fits, size, px=15, n=None) -> list[Fit]:
@@ -86,7 +86,7 @@ def apart(a, b, size, top) -> float:
     if v.sum() < 10:
         return deviation(a, b, size)
     return min(float(np.percentile(np.linalg.norm(pa[v] - cv2.perspectiveTransform(pts[v, :2].reshape(-1, 1, 2), b @ s).reshape(-1, 2), axis=1), 90))
-               for s in paint._SYMMETRIES)
+               for s in paint.SYMMETRIES)
 
 
 def halves(H, feet, size) -> dict:

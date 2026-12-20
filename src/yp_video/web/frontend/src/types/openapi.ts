@@ -715,9 +715,10 @@ export interface paths {
         };
         /**
          * Detect Prefill
-         * @description The court found in the paint (court/paint.py): guides, and the floor
-         *     marks when the fit is trusted — drawn before the marking starts, saved
-         *     only with the user's first change.
+         * @description The main camera position's court (extraction/court_prefill.py): its
+         *     guides, and the floor marks when it was accepted — drawn before the
+         *     marking starts, saved only with the user's first change. Empty for a
+         *     video tracked before tracking kept the court's frames.
          */
         get: operations["detect_prefill_api_court_prefill__name__get"];
         put?: never;
@@ -2257,6 +2258,8 @@ export interface components {
             rmse?: number;
             /** Seen Until */
             seen_until?: number;
+            /** Turn */
+            turn?: boolean;
         };
         /** AssociationConfirmed */
         AssociationConfirmed: {
@@ -2584,6 +2587,12 @@ export interface components {
                     number
                 ]
             ][];
+            /**
+             * Source
+             * @default user
+             * @enum {string}
+             */
+            source?: "auto" | "user";
         };
         /** Camera */
         Camera: {
@@ -2756,8 +2765,8 @@ export interface components {
         };
         /**
          * CourtPrefill
-         * @description The court found in the paint: guides, and the floor marks when the
-         *     fit is trusted (court/paint.Found).
+         * @description The main camera position's court: guides, and the floor marks when it
+         *     was accepted (extraction/court_prefill.main_fields).
          */
         CourtPrefill: {
             /** Guides */

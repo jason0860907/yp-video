@@ -65,8 +65,10 @@ def _wall(theta, size, rows):
     v, u = np.mgrid[0:rows, 0:w].astype(np.float64)
     ray = np.linalg.inv(_k(theta, size)) @ np.stack([u.ravel(), v.ravel(), np.ones(u.size)])
     d = rot.T @ ray
-    az = np.arctan2(d[1], d[0]); el = np.arctan2(d[2], np.hypot(d[0], d[1]))
-    i = (np.floor(el / 0.03) % 64).astype(int); j = (np.floor(az / 0.03) % 256).astype(int)
+    az = np.arctan2(d[1], d[0])
+    el = np.arctan2(d[2], np.hypot(d[0], d[1]))
+    i = (np.floor(el / 0.03) % 64).astype(int)
+    j = (np.floor(az / 0.03) % 256).astype(int)
     return _TEXTURE[i, j].reshape(rows, w, 3)
 
 
@@ -96,3 +98,18 @@ def render(theta, size=(1920, 1080), net_h=2.24, feet=None, posts=True, paint=Tr
     xy, _ = _image(theta, [(x, y, 0.0) for x, y in feet], size)
     boxes = np.array([[(p[0] - 20) / w, (p[1] - 120) / h, (p[0] + 20) / w, p[1] / h] for p in xy])
     return img, boxes, np.full(len(boxes), 0.9), xy / [w, h]
+
+
+def video(thetas, size=(1920, 1080), **kw):
+    """(frames [(frame, time, image)], tracklet records) of a video whose frame i (1 s apart, frame
+    number 30 i) is seen by thetas[i]; one tracklet per player, boxes in px."""
+    frames, tracks = [], {}
+    for i, th in enumerate(thetas):
+        bg, boxes, scores, _ = render(th, size=size, **kw)
+        frames.append((i * 30, float(i), bg))
+        for p, (b, s) in enumerate(zip(boxes * [*size, *size], scores)):
+            t = tracks.setdefault(p, {"rally_id": 1, "track_id": p, "frames": [], "boxes": [], "scores": []})
+            t["frames"].append(i * 30)
+            t["boxes"].append(b.tolist())
+            t["scores"].append(float(s))
+    return frames, list(tracks.values())

@@ -100,7 +100,7 @@ def on_floor(segs: np.ndarray, floor: np.ndarray | None) -> np.ndarray:
 
 
 def _floor_segments(bg, top, floor, extra):
-    segs = on_floor(paint._segments(bg, top), floor)
+    segs = on_floor(paint.segments(bg, top), floor)
     if extra is not None and len(extra):
         segs = np.vstack([segs, extra])
     return segs
@@ -122,7 +122,7 @@ def paint_candidates(bg: np.ndarray, top: float, floor: np.ndarray | None, extra
     segs = _floor_segments(bg, top, floor, extra)
     if len(segs) < 4:
         return []
-    families = paint._vanishing_families(paint._merge(segs))
+    families = paint.vanishing_families(paint.merge(segs))
     if len(families) < 2:
         return []
     distance = _distance(segs, size)
@@ -137,13 +137,13 @@ def paint_candidates(bg: np.ndarray, top: float, floor: np.ndarray | None, extra
                 for xa, xb in itertools.combinations(paint.ACROSS_X, 2):
                     court = np.float32([[xa, 0], [xb, 0], [xa, COURT_WIDTH], [xb, COURT_WIDTH]])
                     hom = cv2.getPerspectiveTransform(court, image).astype(np.float64)
-                    hyps.append((paint._score(hom, distance, top), hom))
+                    hyps.append((paint.score(hom, distance, top), hom))
     hyps.sort(key=lambda x: -x[0])
     out = []
-    for hm in paint._distinct(hyps, paint.REFINE_TOP):
-        r = paint._refine(hm, segs, size)
+    for hm in paint.distinct(hyps, paint.REFINE_TOP):
+        r = paint.refine(hm, segs, size)
         if r is not None:
-            out.append({"hom": r, "score": paint._score(r, distance, top), "plausible": paint._plausible(r, distance, top, size)})
+            out.append({"hom": r, "score": paint.score(r, distance, top), "plausible": paint.plausible(r, distance, top, size)})
     out.sort(key=lambda c: -c["score"])
     return out
 
@@ -174,7 +174,7 @@ def partitions(lines, size) -> list[list[list[np.ndarray]]]:
       vanishing point lies above (farther than) each of its lines' visible paint: two lines
       meeting below their paint meet on the floor (a corner just out of frame), and two (nearly)
       coinciding lines (the two edges of one stripe) meet anywhere; neither defines one.
-    - The first split is paint._vanishing_families'; then the same greedy split with the two rules
+    - The first split is paint.vanishing_families'; then the same greedy split with the two rules
       above, and every pair of the CANDIDATES best-supported vanishing points without a line in
       common whose directions can be the court's two (they give a focal length), by support, up
       to PARTITIONS in all (a far sideline and an attack line seen from a corner run nearly
@@ -190,14 +190,15 @@ def partitions(lines, size) -> list[list[list[np.ndarray]]]:
             vp = np.cross(eqs[i], eqs[j])
             if abs(eqs[i][:2] @ eqs[j][:2]) > np.cos(np.radians(SAME_DEG)) and abs(eqs[i] @ np.r_[centres[j], 1]) < SAME_PX:
                 continue                                                 # one line seen twice
-            agree = paint._through(eqs, centres, vp) & free
+            agree = paint.through(eqs, centres, vp) & free
             if abs(vp[2]) > 1e-9 * np.linalg.norm(vp) and (vp[1] / vp[2] >= centres[agree, 1]).any():
                 continue                                                 # meets below its paint: a corner
             out.append((weight[agree].sum(), agree))
         return sorted(out, key=lambda x: -x[0])
 
-    fams = lambda *ms: [[eqs[k] for k in np.flatnonzero(m)] for m in ms]
-    out = [f for f in [paint._vanishing_families(lines)] if f]
+    def fams(*ms):
+        return [[eqs[k] for k in np.flatnonzero(m)] for m in ms]
+    out = [f for f in [paint.vanishing_families(lines)] if f]
     cands = best(np.ones(len(top), bool))
     if not cands:
         return out
@@ -306,7 +307,7 @@ def translations(R, f, size, along, across) -> list[np.ndarray]:
 
 
 def _score_batch(homs, distance, top):
-    """paint._coverage for many homographies at once (4 samples per metre), graded within TAU."""
+    """paint.coverage for many homographies at once (4 samples per metre), graded within TAU."""
     h, w = distance.shape
     p = np.einsum("nij,kj->nki", homs, np.c_[_PAINT, np.ones(len(_PAINT))])
     z = p[..., 2]
@@ -378,7 +379,7 @@ def vp_hypotheses(bg: np.ndarray, top: float, floor: np.ndarray | None, extra: n
     segs = _floor_segments(bg, top, floor, extra)
     if len(segs) < 3:
         return []
-    splits = partitions(paint._merge(segs), size)
+    splits = partitions(paint.merge(segs), size)
     v_up = vertical_vp(cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY))
     distance = _distance(segs, size)
     return [_ranked(_place(families_, v_up, size), distance, top, size) for families_ in splits]

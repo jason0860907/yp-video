@@ -5,7 +5,7 @@ kept as one position, and courts settled elsewhere in the folder used as starts.
 import numpy as np
 import pytest
 
-from fixtures.court_scene import look_at, render
+from fixtures.court_scene import look_at, render, video
 from yp_video.court import autocal, paint, pinhole
 from yp_video.court.fit import Fit, fit_all
 from yp_video.court.judge import Decision, apart, decide
@@ -16,20 +16,8 @@ THETA = look_at((-4.0, -5.0, 2.4))
 PANNED = look_at((-4.0, -5.0, 2.4), target=(11.0, 4.5, 0.0))
 
 
-def _video(thetas, size=SIZE, **kw):
-    """(frames, records) of a video whose frame i is seen by thetas[i], one tracklet per player."""
-    frames, tracks = [], {}
-    for i, th in enumerate(thetas):
-        bg, boxes, scores, _ = render(th, size=size, **kw)
-        frames.append((i * 30, float(i), bg))
-        for p, (b, s) in enumerate(zip(boxes * [*size, *size], scores)):
-            t = tracks.setdefault(p, {"rally_id": 1, "track_id": p, "frames": [], "boxes": [], "scores": []})
-            t["frames"].append(i * 30); t["boxes"].append(b.tolist()); t["scores"].append(float(s))
-    return frames, list(tracks.values())
-
-
 def _truth_points(theta, size):
-    return paint._landmarks(paint._oriented(pinhole.hom_of(theta, size), size)[0], size)
+    return paint.landmarks(paint.oriented(pinhole.hom_of(theta, size), size)[0], size)
 
 
 def _worst_px(points, truth, size):
@@ -53,7 +41,8 @@ def _fit(theta, score):
 
 
 def test_reason_codes():
-    code = lambda why, decision="ASK": autocal.reason_code(Decision(decision, why, None, []))
+    def code(why, decision="ASK"):
+        return autocal.reason_code(Decision(decision, why, None, []))
     assert code("floor 0.9 net 0.8", "ACCEPT") is None
     assert code("positions agree (own, P2): floor 0.9", "ACCEPT") is None
     assert code("ambiguous: floor") == "ambiguous"
@@ -70,7 +59,7 @@ def test_reason_codes():
 
 
 def test_scene_accepts_true_court():
-    frames, records = _video([THETA] * 8)
+    frames, records = video([THETA] * 8)
     court = autocal.calibrate(frames, records, None, SIZE, [])
     assert len(court.positions) == 1 and court.spans == [{"start": 0.0, "position": 0}] and court.main == 0
     pos = court.positions[0]
@@ -83,7 +72,7 @@ def test_portrait_frames_keep_aspect():
     size = (1080, 1920)
     theta = look_at((-9.0, -8.0, 3.0), focal_h=0.55, size=size)
     assert autocal.scaled(np.zeros((1920, 1080, 3), np.uint8)).shape[:2] == (1080, 607)
-    frames, records = _video([theta] * 8, size=size)
+    frames, records = video([theta] * 8, size=size)
     court = autocal.calibrate(frames, records, None, size, [])
     pos = court.positions[0]
     assert court.frame_size == size and pos.decision == "accept"
@@ -94,7 +83,7 @@ def test_portrait_frames_keep_aspect():
 
 def test_moving_camera_hands_to_people():
     thetas = [look_at((-4.0, -5.0, 2.4), target=(5.0 + 1.5 * i, 4.5, 0.0)) for i in range(10)]
-    frames, records = _video(thetas, wall_texture=True)
+    frames, records = video(thetas, wall_texture=True)
     court = autocal.calibrate(frames, records, None, SIZE, [])
     assert len(court.positions) == 1 and court.spans == [{"start": 0.0, "position": 0}]
     pos = court.positions[0]
@@ -102,7 +91,7 @@ def test_moving_camera_hands_to_people():
 
 
 def test_return_position_owns_two_spans():
-    frames, records = _video([THETA] * 6 + [PANNED] * 6 + [THETA] * 6, wall_texture=True)
+    frames, records = video([THETA] * 6 + [PANNED] * 6 + [THETA] * 6, wall_texture=True)
     court = autocal.calibrate(frames, records, None, SIZE, [])
     assert len(court.positions) == 2
     assert [s["position"] for s in court.spans] == [0, 1, 0] and [s["start"] for s in court.spans] == [0.0, 5.5, 11.5]
@@ -116,7 +105,7 @@ def test_ambiguous_has_points_and_rival():
     bg, *_ = render(THETA)
     other = look_at((-6.0, -2.0, 2.4))
     D = decide([_fit(THETA, 1000.0), _fit(other, 860.0)], SIZE, 400, np.empty((0, 2)))
-    pos = autocal.camera_position(D, THETA, paint._segments(bg, 400), SIZE, 1.0)
+    pos = autocal.camera_position(D, THETA, paint.segments(bg, 400), SIZE, 1.0)
     assert pos.decision == "ask" and pos.reason_code == "ambiguous"
     assert _worst_px(pos.points, _truth_points(THETA, SIZE), SIZE) < 0.5
     assert _worst_px(pos.rival["points"], _truth_points(other, SIZE), SIZE) < 0.5
@@ -137,7 +126,6 @@ def test_seed_with_other_aspect_is_ignored():
     assert autocal.seeds_from_calibrations([_cal(THETA, SIZE, frame_size=(1080, 1920))], SIZE) == []
     seeds = autocal.seeds_from_calibrations([_cal(THETA, SIZE, frame_size=(3840, 2160))], SIZE)
     assert len(seeds) == 1 and seeds[0].match_id == "m1"
-    corners = np.array([[0, 0, 0], [18, 0, 0], [18, 9, 0], [0, 9, 0.0]])
     h_seed, h_true = pinhole.hom_of(seeds[0].theta, SIZE), pinhole.hom_of(THETA, SIZE)
     assert apart(h_true, h_seed, SIZE, 0) < 1.0
 

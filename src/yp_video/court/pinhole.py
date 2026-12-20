@@ -63,8 +63,8 @@ def center(theta: np.ndarray) -> np.ndarray:
 
 def cam_from_hom(hom: np.ndarray, size: tuple[int, int]) -> np.ndarray | None:
     """(log f, rvec, tvec) of the pinhole that sees the court as ``hom`` does, camera above the
-    floor, the court laid out as geometry names it (paint._oriented); None when none does."""
-    o = paint._oriented(hom, size)
+    floor, the court laid out as geometry names it (paint.oriented); None when none does."""
+    o = paint.oriented(hom, size)
     if o is None:
         return None
     hom_o, c = o

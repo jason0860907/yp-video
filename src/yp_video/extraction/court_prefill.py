@@ -1,39 +1,117 @@
-"""The court paint of one tracked video (court/paint.py): the guides, and
-the marks when the fit is trusted.
+"""The court of one tracked video, every camera position of it (court/autocal.py), for identify —
+which ships it in its result so the app pre-draws it — and for the labeling page.
 
-The tracklets know both things the paint finder needs: when the rallies run
-— frames the players move through, so their median is the bare court — and
-where feet stand, so where the floor ends. One implementation for the
-labeling web page and for identify, which ships them in its result so the
-app pre-draws them on the first court calibration.
+Tracking keeps the frames the court is fitted on (tracklets/store.save_court_frames) and knows
+where the players stand. A video tracked before those frames were kept has no court until it is
+tracked again.
+
+Identify runs the fit in a process of its own beside its GPU stages (CourtRun): a court that fails
+or hangs costs the court, never the identification.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import logging
+import os
+import signal
+import time
+from multiprocessing import get_context
 
-import numpy as np
+from yp_video.court import autocal, evidence
+from yp_video.tracklets.store import load_court_frames, open_track_masks, tracklet_data
 
-from yp_video.core.frames import read_frames
-from yp_video.court import paint
-from yp_video.tracklets.store import tracklet_data
+log = logging.getLogger(__name__)
 
-#: Frames spread over the tracked rallies; their median is the bare court.
-FRAMES = 12
+#: Identify waits this long for the court, counted from its start (the slowest experiment video:
+#: ~4 positions x 15 s; more than five times that).
+COURT_TIMEOUT_S = 300
 
 
-def court_prefill(stem: str, video: Path | str) -> paint.Found | None:
-    """The court for this video's tracks (which must exist); None when no
-    court fits. ``video`` is a path or a URL."""
-    data = tracklet_data(stem)
-    width, height = data.meta["frame_size"]
-    boxes = np.array([box for r in data.records for box in r["boxes"]], np.float64).reshape(-1, 4)
-    scores = np.array([score for r in data.records for score in r["scores"]], np.float64)
-    if not np.any(scores > paint.FEET_SCORE):
-        return None
-    tracked = np.unique(np.concatenate([r["frames"] for r in data.records]))
-    picks = tracked[np.linspace(0, len(tracked) - 1, FRAMES).astype(int)]
-    frames = [image for _, image in read_frames(video, picks) if image is not None]
+def court_prefill(stem: str, calibrations: list[dict]) -> autocal.AutoCourt | None:
+    """Every camera position of this tracked video; None when tracking kept no frames.
+    ``calibrations``: courts settled in the same folder (autocal.seeds_from_calibrations)."""
+    frames = load_court_frames(stem)
     if not frames:
         return None
-    return paint.find(frames, paint.floor_top(boxes / [width, height, width, height], scores))
+    data = tracklet_data(stem)
+    frame_size = tuple(data.meta["frame_size"])
+    seeds = autocal.seeds_from_calibrations(calibrations, autocal.working_size(frame_size))
+    masks = open_track_masks(stem)
+    try:
+        return autocal.calibrate(frames, data.records, masks, frame_size, seeds)
+    finally:
+        if masks is not None:
+            masks.close()
+
+
+def court_json(court: autocal.AutoCourt | None) -> dict | None:
+    return None if court is None else autocal.to_json(court)
+
+
+def court_job(stem: str, calibrations: list[dict], evidence_dir: str | None) -> dict | None:
+    """court_prefill as identify ships it, each position's evidence written to ``evidence_dir``."""
+    court = court_prefill(stem, calibrations)
+    if court is not None and evidence_dir:
+        evidence.save(evidence_dir, court.evidence)
+    return court_json(court)
+
+
+def main_fields(auto: dict | None) -> tuple[list, dict]:
+    """(guides, points) of the main position — what an app that knows one court draws: the marks
+    only when that position was accepted."""
+    if not auto or not auto["positions"]:
+        return [], {}
+    main = auto["positions"][auto["main"]]
+    return main["guides"], main["points"] if main["decision"] == "accept" else {}
+
+
+def _child(conn, target, args) -> None:
+    os.setpgrp()   # its own group: ending it ends the workers it spawns (autocal's pool) too
+    try:
+        conn.send(("ok", target(*args)))
+    except BaseException as exc:  # noqa: BLE001 — handed to the parent, which logs it
+        conn.send(("error", f"{type(exc).__name__}: {exc}"))
+    finally:
+        conn.close()
+
+
+class CourtRun:
+    """``target(*args)`` (importable, its result picklable) in a spawned process, started now.
+    result() waits until ``timeout`` s after the start and gives None — logged — when the target
+    raised or ran out of time; the process and any it started are ended either way."""
+
+    def __init__(self, target, *args, timeout: float = COURT_TIMEOUT_S):
+        ctx = get_context("spawn")
+        self._conn, child = ctx.Pipe(duplex=False)
+        self.process = ctx.Process(target=_child, args=(child, target, args), name="court")
+        self._deadline = time.monotonic() + timeout
+        self._timeout = timeout
+        self.process.start()
+        child.close()
+
+    def result(self):
+        try:
+            if not self._conn.poll(max(0.0, self._deadline - time.monotonic())):
+                log.error("court fit timed out after %.0f s", self._timeout)
+                return None
+            status, value = self._conn.recv()
+        except EOFError:
+            log.error("court fit process died (exit code %s)", self.process.exitcode)
+            return None
+        finally:
+            self.cancel()
+        if status == "error":
+            log.error("court fit failed: %s", value)
+            return None
+        return value
+
+    def cancel(self) -> None:
+        """End the process and any it started (nothing when it is already gone)."""
+        self._conn.close()
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if self.process.is_alive():   # ended before it made its group
+            self.process.kill()
+        self.process.join()

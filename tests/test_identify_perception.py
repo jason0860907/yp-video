@@ -30,6 +30,7 @@ class IdentifyPerceptionTests(unittest.TestCase):
                 patch.object(pipeline, "load_events", return_value=events),
                 patch.object(tracking, "track_video", autospec=True) as track_video,
                 patch.object(identify, "_touch_frames", return_value=[120, 300, 330]),
+                patch.object(court_prefill, "CourtRun") as court_run,
                 patch.object(ball_track, "track_video", return_value={}) as track_ball,
                 patch.object(spot_pass, "run_spot_pass") as run_spot_pass,
                 patch.object(pipeline, "detect_video", side_effect=_StopAfterDetection) as detect_video,
@@ -38,6 +39,7 @@ class IdentifyPerceptionTests(unittest.TestCase):
                 identify.identify_players(Path(tmp) / "match.mp4", fusion_checkpoint=checkpoint)
 
         track_video.assert_called_once()
+        court_run.return_value.cancel.assert_called_once()
         self.assertEqual(track_video.call_args.kwargs["stride"], identify.TRACKING_STRIDE)
         self.assertEqual(track_video.call_args.kwargs["event_frames"], {120, 300})
         detect_video.assert_called_once()
@@ -57,7 +59,7 @@ class IdentifyPerceptionTests(unittest.TestCase):
                 patch.object(identify, "_touch_frames", return_value=[120]),
                 patch.object(ball_track, "track_video", return_value={}),
                 patch.object(pipeline, "detect_video"),
-                patch.object(court_prefill, "court_prefill", return_value=None),
+                patch.object(court_prefill, "CourtRun"),
                 patch.object(candidates, "track_paths", return_value={"1:1": {120: [0, 0, 9, 9]}}),
                 patch.object(identify, "video_geometry", return_value=VideoGeometry(30.0, 1920, 1080)),
                 patch.object(person_action, "build_policy", side_effect=_StopAfterDetection) as build,

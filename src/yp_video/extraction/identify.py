@@ -102,13 +102,16 @@ class IdentifyResult:
     #: The ball track over the flights between touches (ball/track.py) — what
     #: the court fits 3D trajectories to. None when the video has no events.
     ball: dict | None
-    #: Lines along the court paint (extraction/court_prefill.py), normalized —
-    #: what the app pre-draws on the first court calibration.
+    #: Lines along the court paint of the main camera position
+    #: (extraction/court_prefill.main_fields), normalized — what the app
+    #: pre-draws on the first court calibration.
     court_guides: list
-    #: Floor landmark → normalized point, when the court fit is trusted
-    #: (court/paint.py PREFILL_CAMERA_RMSE) — what the app places on the
-    #: first court calibration, for the user to confirm.
+    #: Floor landmark → normalized point of the main position, when its court
+    #: was accepted — what the app places on the first court calibration.
     court_points: dict
+    #: Every camera position's court (court/autocal.to_json), or None when
+    #: there is none (no kept frames, or the fit failed or timed out).
+    court_auto: dict | None
 
 
 def identify_players(
@@ -116,6 +119,8 @@ def identify_players(
     *,
     fusion_checkpoint: Path,
     reps_per_unit: int = 3,
+    court_calibrations: list[dict] = (),
+    court_evidence: Path | None = None,
     on_progress: ProgressFn | None = None,
 ) -> IdentifyResult:
     """Track → detect → associate → embed → group one video, end to end.
@@ -142,7 +147,7 @@ def identify_players(
     from yp_video.actor.person_action import build_policy
     from yp_video.ball.track import track_video as track_ball
     from yp_video.extraction import links
-    from yp_video.extraction.court_prefill import court_prefill
+    from yp_video.extraction.court_prefill import CourtRun, court_job, main_fields
     from yp_video.extraction.feet import actor_boxes, actor_feet
     from yp_video.extraction.pipeline import detect_video, load_events
     from yp_video.extraction.reassociate import reassociate_video
@@ -157,44 +162,51 @@ def identify_players(
         return IdentifyResult(
             embedder=embedder, units=(),
             vectors=np.empty((0, 0), np.float32), feet={}, actors={},
-            ball=None, court_guides=[], court_points={},
+            ball=None, court_guides=[], court_points={}, court_auto=None,
         )
 
     track_video(
         video_path, stride=TRACKING_STRIDE,
         event_frames={e["frame"] for e in events}, on_progress=_banded(on_progress, "tracking"),
     )
-    ball = track_ball(video_path, _touch_frames(stem), on_progress=_banded(on_progress, "ball"))
-    detect_video(video_path, on_progress=_banded(on_progress, "detecting"))
-    court = court_prefill(stem, video_path)
-    geometry = video_geometry(video_path)
-    width, height = geometry.width, geometry.height
-    policy = build_policy(video_path, fusion_checkpoint, events, width=width, height=height,
-                          tracks=track_paths(stem), on_progress=_banded(on_progress, "associating"))
-    reassociate_video(video_path, policy, on_progress=_banded(on_progress, "cropping"))
-    embed_tracklet_windows(stem, video_path, on_progress=_banded(on_progress, "embedding"))
+    # The court needs only what tracking kept; it runs beside the GPU stages below.
+    court_run = CourtRun(court_job, stem, list(court_calibrations),
+                         None if court_evidence is None else str(court_evidence))
+    try:
+        ball = track_ball(video_path, _touch_frames(stem), on_progress=_banded(on_progress, "ball"))
+        detect_video(video_path, on_progress=_banded(on_progress, "detecting"))
+        geometry = video_geometry(video_path)
+        width, height = geometry.width, geometry.height
+        policy = build_policy(video_path, fusion_checkpoint, events, width=width, height=height,
+                              tracks=track_paths(stem), on_progress=_banded(on_progress, "associating"))
+        reassociate_video(video_path, policy, on_progress=_banded(on_progress, "cropping"))
+        embed_tracklet_windows(stem, video_path, on_progress=_banded(on_progress, "embedding"))
 
-    feet = actor_feet(stem, events)
-    actors = actor_boxes(stem, events)
-    if on_progress:
-        on_progress(_BANDS["clustering"][0], 100, "creating pairing suggestions...")
-    unit_links = links.track_keys(stem)
-    records, matrix = identity.load_embeddings(stem, model=embedder)
-    tracked = identity.build_units(records, unit_links)
+        feet = actor_feet(stem, events)
+        actors = actor_boxes(stem, events)
+        if on_progress:
+            on_progress(_BANDS["clustering"][0], 100, "creating pairing suggestions...")
+        unit_links = links.track_keys(stem)
+        records, matrix = identity.load_embeddings(stem, model=embedder)
+        tracked = identity.build_units(records, unit_links)
 
-    # Photos first, suggestions second. Units with nothing on disk are dropped
-    # before grouping so the fixed suggestion ids describe only shipped units.
-    exported, kept = _with_images(stem, video_path, records, matrix, tracked, reps_per_unit)
-    unit_matrix = identity.unit_centroids(kept, matrix)
-    identified = tuple(
-        IdentifyUnit(
-            key=unit.key,
-            event_ids=unit.event_ids,
-            images=unit.images,
+        # Photos first, suggestions second. Units with nothing on disk are dropped
+        # before grouping so the fixed suggestion ids describe only shipped units.
+        exported, kept = _with_images(stem, video_path, records, matrix, tracked, reps_per_unit)
+        unit_matrix = identity.unit_centroids(kept, matrix)
+        identified = tuple(
+            IdentifyUnit(
+                key=unit.key,
+                event_ids=unit.event_ids,
+                images=unit.images,
+            )
+            for unit in exported
         )
-        for unit in exported
-    )
-
+    except BaseException:
+        court_run.cancel()
+        raise
+    court_auto = court_run.result()
+    court_guides, court_points = main_fields(court_auto)
     if on_progress:
         on_progress(100, 100, f"{len(identified)} appearances suggested")
     return IdentifyResult(
@@ -204,8 +216,9 @@ def identify_players(
         feet=feet,
         actors=actors,
         ball=ball,
-        court_guides=court.guides if court else [],
-        court_points=court.points if court else {},
+        court_guides=court_guides,
+        court_points=court_points,
+        court_auto=court_auto,
     )
 
 
@@ -373,6 +386,10 @@ def _main() -> None:
     parser.add_argument("--vectors-out", type=Path, required=True)
     parser.add_argument("--fusion-checkpoint", type=Path, required=True)
     parser.add_argument("--reps-per-unit", type=int, default=3)
+    #: JSON [{match_id, frame_size, segments: [{start, points}]}]: courts settled in the same folder.
+    parser.add_argument("--court-seeds", type=Path)
+    #: Where each camera position's evidence (court/evidence.py) is written.
+    parser.add_argument("--court-evidence", type=Path)
     args = parser.parse_args()
 
     def report(done: int, total: int, msg: str) -> None:
@@ -382,6 +399,8 @@ def _main() -> None:
         args.video,
         fusion_checkpoint=args.fusion_checkpoint,
         reps_per_unit=args.reps_per_unit,
+        court_calibrations=json.loads(args.court_seeds.read_text(encoding="utf-8")) if args.court_seeds else [],
+        court_evidence=args.court_evidence,
         on_progress=report,
     )
     payload = {
@@ -408,6 +427,7 @@ def _main() -> None:
         "ball": result.ball,
         "court_guides": [[list(a), list(b)] for a, b in result.court_guides],
         "court_points": {name: list(point) for name, point in result.court_points.items()},
+        "court_auto": result.court_auto,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")

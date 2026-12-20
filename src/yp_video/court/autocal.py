@@ -15,7 +15,7 @@ every point handed out is normalised to the frame.
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from multiprocessing import get_context
 from typing import Literal, NamedTuple
 
@@ -23,12 +23,19 @@ import cv2
 import numpy as np
 
 from yp_video.court import geometry, moves, paint
+from yp_video.court.evidence import PositionEvidence
 from yp_video.court.fit import Evidence, Fit, fit_all, lens, refine, support
 from yp_video.court.ground import ground_points
 from yp_video.court.hypotheses import paint_candidates, vp_hypotheses
 from yp_video.court.judge import Decision, agree, decide, distinct, reseat
 from yp_video.court.net import post_blobs, post_starts, vertical_segments
-from yp_video.court.pinhole import cam_from_hom, center, hom_of, plausible_camera, project
+from yp_video.court.pinhole import (
+    cam_from_hom,
+    center,
+    hom_of,
+    plausible_camera,
+    project,
+)
 from yp_video.court.stripes import floor_mask, paint_map, region_segments
 
 HEIGHT = 1080          # images are calibrated at this height
@@ -83,6 +90,28 @@ class AutoCourt:
     positions: list[CameraPosition]
     spans: list[dict]
     main: int
+    #: What each position was calibrated on (court/evidence.py), in positions' order; not serialised.
+    evidence: list[PositionEvidence] = field(default_factory=list, repr=False)
+
+
+def to_json(court: AutoCourt) -> dict:
+    """The court as identify ships it: everything but the evidence, points rounded to 1e-4."""
+    def r(p):
+        return [round(float(v), 4) for v in p]
+    def lines(gs):
+        return [[r(a), r(b)] for a, b in gs]
+    def marks(ps):
+        return {k: r(v) for k, v in ps.items()}
+    positions = []
+    for p in court.positions:
+        d = asdict(p)
+        d.update(guides=lines(p.guides), points=marks(p.points), net_image=[r(q) for q in p.net_image],
+                 theta=[round(float(v), 6) for v in p.theta], share=round(float(p.share), 4),
+                 rival=None if p.rival is None else {"guides": lines(p.rival["guides"]), "points": marks(p.rival["points"])})
+        positions.append(d)
+    return {"frame_size": list(court.frame_size), "positions": positions,
+            "spans": [{"start": round(float(s["start"]), 3), "position": int(s["position"])} for s in court.spans],
+            "main": int(court.main)}
 
 
 def reason_code(decision: Decision) -> ReasonCode | None:
@@ -94,10 +123,16 @@ def reason_code(decision: Decision) -> ReasonCode | None:
     raise ValueError(f"no reason code for: {decision.why}")
 
 
+def working_size(frame_size: tuple[int, int]) -> tuple[int, int]:
+    """The size a frame is calibrated at: height HEIGHT, its aspect kept (cameras are in its px)."""
+    w, h = frame_size
+    return (int(w * HEIGHT / h), HEIGHT)
+
+
 def scaled(image: np.ndarray) -> np.ndarray:
-    """The image at height HEIGHT, its aspect kept."""
+    """The image at its working size."""
     h, w = image.shape[:2]
-    return image if h == HEIGHT else cv2.resize(image, (int(w * HEIGHT / h), HEIGHT), interpolation=cv2.INTER_AREA)
+    return image if h == HEIGHT else cv2.resize(image, working_size((w, h)), interpolation=cv2.INTER_AREA)
 
 
 def seeds_from_calibrations(cals: list[dict], size: tuple[int, int]) -> list[Seed]:
@@ -200,10 +235,10 @@ def reseed(first: list[Fit], ev: Evidence, bg, seeds: list[Seed], others) -> Dec
 
 def _oriented(hom, size):
     """The court laid out as geometry names it, and the symmetry taking it there."""
-    o = paint._oriented(hom, size)
+    o = paint.oriented(hom, size)
     if o is None:
         return hom, np.eye(3)
-    s = next(s for s in paint._SYMMETRIES if np.allclose(hom @ s, o[0]))
+    s = next(s for s in paint.SYMMETRIES if np.allclose(hom @ s, o[0]))
     return o[0], s
 
 
@@ -214,8 +249,8 @@ def _norm(p, size):
 def _court(hom, floor_segs, size) -> dict:
     """A court as a person is shown it: guides along the paint found on its lines, and its landmarks."""
     hom_o, _ = _oriented(hom, size)
-    guides = [(_norm(a, size), _norm(b, size)) for a, b in paint._paint_in_view(hom_o, floor_segs, size)]
-    return {"guides": guides, "points": paint._landmarks(hom_o, size)}
+    guides = [(_norm(a, size), _norm(b, size)) for a, b in paint.paint_in_view(hom_o, floor_segs, size)]
+    return {"guides": guides, "points": paint.landmarks(hom_o, size)}
 
 
 def camera_position(D: Decision, theta, floor_segs, size, share) -> CameraPosition:
@@ -272,7 +307,8 @@ def calibrate(frames, records, masks, frame_size, seeds: list[Seed]) -> AutoCour
     boxes = np.array([b for r in records for b in r["boxes"]], np.float64).reshape(-1, 4) / [w, h, w, h]
     scores = np.array([s for r in records for s in r["scores"]], np.float64)
     feet, feet_fr = ground_points(records, masks, frame_size)
-    at = lambda f: np.array([owner[i] for i in np.searchsorted(starts, f, side="right") - 1], int).reshape(-1)
+    def at(f):
+        return np.array([owner[i] for i in np.searchsorted(starts, f, side="right") - 1], int).reshape(-1)
 
     inputs = []
     for p, k in enumerate(kept):
@@ -298,9 +334,10 @@ def calibrate(frames, records, masks, frame_size, seeds: list[Seed]) -> AutoCour
                   for o in range(len(inputs)) if o != p and decisions[o].pick is not None]
         D = reseed(firsts[p], ev, bg, seeds, others) if seeds or others else decisions[p]
         theta = _finish(D, ev)
-        positions.append(camera_position(D, theta, paint._segments(bg, top), size, share))
+        positions.append(camera_position(D, theta, paint.segments(bg, top), size, share))
     ends = [s for s, _ in spans[1:]] + [times[-1]]
     held = np.zeros(len(kept))
     for (start, p), end in zip(spans, ends):
         held[p] += end - start
-    return AutoCourt(tuple(frame_size), positions, [{"start": s, "position": p} for s, p in spans], int(np.argmax(held)))
+    return AutoCourt(tuple(frame_size), positions, [{"start": s, "position": p} for s, p in spans], int(np.argmax(held)),
+                     [PositionEvidence(bg, top, b, s, f) for bg, top, b, s, f, _ in inputs])

@@ -63,7 +63,7 @@ def test_no_action_events_returns_completed_empty_identification():
     inference.assert_not_called()
 
 
-def _run_cli(tmp_path, result):
+def _run_cli(tmp_path, result, extra=()):
     import json
     import sys
     from unittest.mock import patch
@@ -72,9 +72,10 @@ def _run_cli(tmp_path, result):
 
     out, vectors = tmp_path / "identify.json", tmp_path / "identify.vectors"
     argv = ["identify", "--video", str(tmp_path / "v.mp4"), "--out", str(out),
-            "--vectors-out", str(vectors), "--fusion-checkpoint", str(tmp_path / "m.pt")]
-    with patch.object(sys, "argv", argv), patch.object(identify, "identify_players", return_value=result):
+            "--vectors-out", str(vectors), "--fusion-checkpoint", str(tmp_path / "m.pt"), *extra]
+    with patch.object(sys, "argv", argv), patch.object(identify, "identify_players", return_value=result) as run:
         identify._main()
+    _run_cli.call = run.call_args
     return json.loads(out.read_text(encoding="utf-8")), vectors.read_bytes()
 
 
@@ -83,7 +84,8 @@ def _result(vectors):
 
     units = tuple(IdentifyUnit(key=f"e:{i}", event_ids=(str(i),), images=()) for i in range(len(vectors)))
     return IdentifyResult(embedder="clip-reident-masked-win30", units=units,
-                          vectors=vectors, feet={}, actors={}, ball=None, court_guides=[], court_points={})
+                          vectors=vectors, feet={}, actors={}, ball=None, court_guides=[], court_points={},
+                          court_auto=None)
 
 
 def test_cli_writes_unit_vectors_as_float16_rows(tmp_path):
@@ -99,3 +101,20 @@ def test_no_action_events_writes_empty_vectors(tmp_path):
     payload, raw = _run_cli(tmp_path, _result(np.empty((0, 0), np.float32)))
     assert raw == b""
     assert payload["vector_dim"] == 0
+
+
+def test_cli_passes_folder_courts_and_evidence_dir(tmp_path):
+    import json
+
+    cals = [{"match_id": "m0", "frame_size": [1920, 1080], "segments": [{"start": 0.0, "points": {}}]}]
+    (tmp_path / "seeds.json").write_text(json.dumps(cals))
+    auto = {"frame_size": [1920, 1080], "positions": [], "spans": [], "main": 0}
+    from dataclasses import replace
+    result = replace(_result(np.empty((0, 0), np.float32)), court_auto=auto)
+    payload, _ = _run_cli(tmp_path, result, ["--court-seeds", str(tmp_path / "seeds.json"),
+                                             "--court-evidence", str(tmp_path / "ev")])
+    assert payload["version"] == 8 and payload["court_auto"] == auto
+    assert _run_cli.call.kwargs["court_calibrations"] == cals
+    assert _run_cli.call.kwargs["court_evidence"] == tmp_path / "ev"
+    payload, _ = _run_cli(tmp_path, _result(np.empty((0, 0), np.float32)))
+    assert payload["court_auto"] is None and _run_cli.call.kwargs["court_calibrations"] == []

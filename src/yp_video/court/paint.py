@@ -1,34 +1,18 @@
-"""Guides and marks drawn ahead of the marking: find the court's paint in a video.
+"""The court's paint in one image: line segments, their vanishing families, homographies laid on
+them and scored, refined and named as geometry names the court.
 
-The marker draws guides along the paint and snaps marks to their crossings
-(annotations.Calibration.guides). This pre-draws them, and — when a pinhole
-camera reproduces the fit closely enough to trust it (PREFILL_CAMERA_RMSE)
-— places the floor marks too, for the user to confirm or drag. Below that
-the answer is only guides: a wrong guide costs one delete, a wrong mark a
-bad calibration.
+The building blocks of the paint hypotheses (court/hypotheses.py) and of what a calibration hands
+out (court/autocal.py: the guides drawn along the paint found, the landmarks where a court puts
+them). Segments come from a frame's empty-court background, below the highest feet seen (the walls
+are gone), minus the dark grooves between floor mats. A homography's score is how much of the
+court's paint it lays on segments.
 
-The court model is what tells paint from clutter. Line segments come from
-the median of frames spread over the video (the players walk out of it),
-below the highest feet seen (the walls are gone), minus the dark grooves
-between floor mats. Every pairing of two lines along the court with two
-across it, each assigned court positions, is a candidate floor homography,
-scored by how much of the court's paint it lays on segments; the best few
-are re-solved against every segment they match. The best that a real
-camera could have seen wins — clutter that lines up rarely makes one — and
-the answer is one guide per court line it found paint on, drawn across the
-frame.
-
-Measured over 387 sideline videos (work/court-autofit-eval-20261103): at
-PREFILL_CAMERA_RMSE the marks are placed on 202 of the 206 fits judged
-right and on 15 of the 104 judged wrong.
-
-Pixel units throughout; the result is normalized to the frame.
+Pixel units throughout; what is handed out is normalized to the frame.
 """
 
 from __future__ import annotations
 
 import itertools
-from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -94,9 +78,6 @@ REFINE_ANGLE = np.deg2rad(2.0)
 MAX_CAMERA_RMSE = 0.04
 MAX_CAMERA_DISTANCE = 40.0
 MIN_PAINT_FOUND = 0.6
-#: A fit the camera reproduces within this (frame heights) places the floor
-#: marks as well as the guides.
-PREFILL_CAMERA_RMSE = 0.012
 
 #: Court positions of the lines along the court (y) and across it (x).
 ALONG_Y = sorted({y0 for _, y0, _, y1 in LINES if y0 == y1})
@@ -110,7 +91,7 @@ _MIRROR = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, COURT_WIDTH], [0.0, 0.0, 1.0]])
 #: x → COURT_LENGTH - x: the court onto itself, mirrored the other way.
 _FLIP = np.array([[-1.0, 0.0, COURT_LENGTH], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 #: Every way the court's paint maps onto itself.
-_SYMMETRIES = (np.eye(3), _MIRROR, _FLIP, _MIRROR @ _FLIP)
+SYMMETRIES = (np.eye(3), _MIRROR, _FLIP, _MIRROR @ _FLIP)
 #: The court's corners.
 _CORNERS = np.array([[0.0, 0.0], [COURT_LENGTH, 0.0], [COURT_LENGTH, COURT_WIDTH], [0.0, COURT_WIDTH]])
 #: The paint, sampled every 10 cm, for scoring.
@@ -122,39 +103,6 @@ _PAINT = np.concatenate(
 )
 
 
-class Found(NamedTuple):
-    """The court found in a video, normalized to the frame."""
-
-    #: One per court line with paint found on it.
-    guides: list[Segment]
-    #: Floor landmark → where the fit puts it (within OUTSIDE_FRAME of the
-    #: frame); empty unless the camera reproduces the fit within
-    #: PREFILL_CAMERA_RMSE.
-    points: dict[FloorLandmark, Point]
-
-
-def find(frames: list[np.ndarray], floor_top: float) -> Found | None:
-    """The court in these frames (BGR, one video); None when none fits.
-
-    ``floor_top`` is the normalized height above which nothing is floor —
-    the highest feet seen."""
-    background = np.median(np.stack(frames), axis=0).astype(np.uint8)
-    h, w = background.shape[:2]
-    size = (w, h)
-    segs = _segments(background, floor_top * h)
-    families = _vanishing_families(_merge(segs))
-    if len(families) < 2:
-        return None
-    homography = _fit(segs, families, floor_top * h, size)
-    if homography is None:
-        return None
-    guides = [(_normalized(a, size), _normalized(b, size)) for a, b in _paint_in_view(homography, segs, size)]
-    oriented = _oriented(homography, size)
-    if oriented is None or oriented[1].rmse > PREFILL_CAMERA_RMSE:
-        return Found(guides, {})
-    return Found(guides, _landmarks(oriented[0], size))
-
-
 def floor_top(boxes: np.ndarray, scores: np.ndarray) -> float:
     """Normalized height above which nothing is floor, from tracked person
     boxes (xyxy normalized) over the video: the highest feet."""
@@ -162,7 +110,7 @@ def floor_top(boxes: np.ndarray, scores: np.ndarray) -> float:
     return float(np.percentile(feet, FEET_PERCENTILE)) - FLOOR_MARGIN
 
 
-def _segments(image: np.ndarray, top: float) -> np.ndarray:
+def segments(image: np.ndarray, top: float) -> np.ndarray:
     """(N, 4) x0 y0 x1 y1 line segments below ``top``, grooves dropped."""
     lum = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[:, :, 0]
     found = cv2.createLineSegmentDetector().detect(lum)[0]
@@ -204,7 +152,7 @@ def _line(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     return line / np.hypot(line[0], line[1])
 
 
-def _merge(segs: np.ndarray) -> list[tuple[np.ndarray, float, np.ndarray]]:
+def merge(segs: np.ndarray) -> list[tuple[np.ndarray, float, np.ndarray]]:
     """Collinear segments as lines: (line, total segment length, weighted
     centre), longest first."""
     length = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1])
@@ -233,7 +181,7 @@ def _merge(segs: np.ndarray) -> list[tuple[np.ndarray, float, np.ndarray]]:
     return sorted(lines, key=lambda x: -x[1])
 
 
-def _vanishing_families(lines) -> list[list[np.ndarray]]:
+def vanishing_families(lines) -> list[list[np.ndarray]]:
     """The two dominant vanishing points' lines, each longest first: the
     paint along the court and the paint across it (which is which is left
     to the fit)."""
@@ -246,7 +194,7 @@ def _vanishing_families(lines) -> list[list[np.ndarray]]:
     for _ in range(2):
         best, members = 0.0, None
         for i, j in itertools.combinations(np.flatnonzero(free), 2):
-            agree = _through(eqs, centres, np.cross(eqs[i], eqs[j])) & free
+            agree = through(eqs, centres, np.cross(eqs[i], eqs[j])) & free
             if weight[agree].sum() > best:
                 best, members = weight[agree].sum(), agree
         if members is None:
@@ -256,7 +204,7 @@ def _vanishing_families(lines) -> list[list[np.ndarray]]:
     return families
 
 
-def _through(eqs: np.ndarray, centres: np.ndarray, vp: np.ndarray) -> np.ndarray:
+def through(eqs: np.ndarray, centres: np.ndarray, vp: np.ndarray) -> np.ndarray:
     """Which lines head for this vanishing point, judged from each line's
     own centre."""
     direction = np.c_[-eqs[:, 1], eqs[:, 0]]
@@ -268,34 +216,7 @@ def _through(eqs: np.ndarray, centres: np.ndarray, vp: np.ndarray) -> np.ndarray
     return cos > np.cos(VP_ANGLE)
 
 
-def _fit(segs: np.ndarray, families, top: float, size: tuple[int, int]) -> np.ndarray | None:
-    """The court → image homography whose paint best lies on the segments."""
-    w, h = size
-    mask = np.full((h, w), 255, np.uint8)
-    for x0, y0, x1, y1 in segs:
-        cv2.line(mask, (int(x0), int(y0)), (int(x1), int(y1)), 0, 1)
-    distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
-
-    hypotheses = []
-    for along, across in (families, families[::-1]):
-        for s0, s1 in itertools.permutations(along[:ALONG], 2):
-            for c0, c1 in itertools.permutations(across[:ACROSS], 2):
-                corners = np.array([np.cross(s, c) for s in (s0, s1) for c in (c0, c1)])
-                if (np.abs(corners[:, 2]) < 1e-9).any():
-                    continue
-                image = (corners[:, :2] / corners[:, 2:]).astype(np.float32)
-                for xa, xb in itertools.combinations(ACROSS_X, 2):
-                    court = np.float32([[xa, 0], [xb, 0], [xa, COURT_WIDTH], [xb, COURT_WIDTH]])
-                    hom = cv2.getPerspectiveTransform(court, image).astype(np.float64)
-                    hypotheses.append((_score(hom, distance, top), hom))
-    hypotheses.sort(key=lambda x: -x[0])
-
-    refined = [r for r in (_refine(hom, segs, size) for hom in _distinct(hypotheses, REFINE_TOP)) if r is not None]
-    refined.sort(key=lambda hom: -_score(hom, distance, top))
-    return next((hom for hom in refined if _plausible(hom, distance, top, size)), None)
-
-
-def _distinct(hypotheses: list[tuple[float, np.ndarray]], count: int) -> list[np.ndarray]:
+def distinct(hypotheses: list[tuple[float, np.ndarray]], count: int) -> list[np.ndarray]:
     """The best ``count`` hypotheses that differ: one whose landmarks all sit
     within SAME_FIT px of a better one's, the court's symmetries allowed, is
     that one again — typically its lines taken from the other edge of the
@@ -303,18 +224,18 @@ def _distinct(hypotheses: list[tuple[float, np.ndarray]], count: int) -> list[np
     court = np.array(list(LANDMARKS.values()), np.float64).reshape(-1, 1, 2)
     kept: list[np.ndarray] = []
     seen: list[np.ndarray] = []  # each kept hypothesis's landmarks, every symmetry
-    for score, hom in hypotheses:
-        if not np.isfinite(score) or len(kept) == count:
+    for value, hom in hypotheses:
+        if not np.isfinite(value) or len(kept) == count:
             break
         at = cv2.perspectiveTransform(court, hom).reshape(-1, 2)
         if all(np.abs(at - other).max() > SAME_FIT for other in seen):
             kept.append(hom)
-            seen += [cv2.perspectiveTransform(court, hom @ f).reshape(-1, 2) for f in _SYMMETRIES]
+            seen += [cv2.perspectiveTransform(court, hom @ f).reshape(-1, 2) for f in SYMMETRIES]
     return kept
 
 
-def _plausible(hom: np.ndarray, distance: np.ndarray, top: float, size: tuple[int, int]) -> bool:
-    found, missed = _coverage(hom, distance, top)
+def plausible(hom: np.ndarray, distance: np.ndarray, top: float, size: tuple[int, int]) -> bool:
+    found, missed = coverage(hom, distance, top)
     if found < MIN_PAINT_FOUND * (found + missed):
         return False
     # The court is symmetric, so the lines fit it mirrored as well — as a
@@ -342,17 +263,17 @@ def _camera(hom: np.ndarray, size: tuple[int, int]) -> camera.Camera | None:
         return None
 
 
-def _oriented(hom: np.ndarray, size: tuple[int, int]) -> tuple[np.ndarray, camera.Camera] | None:
+def oriented(hom: np.ndarray, size: tuple[int, int]) -> tuple[np.ndarray, camera.Camera] | None:
     """The fit laid out as geometry names the court — seen from above the
     floor, from the y = 0 sideline's side, so x runs to the right — with its
     camera. The paint alone can't tell the court's four symmetries apart;
     two of them put the camera under the floor, and of the other two the
     camera stands nearer one sideline."""
-    seen = [(h, cam) for h in (hom @ s for s in _SYMMETRIES) if (cam := _camera(h, size)) and cam.center[2] > 0]
+    seen = [(h, cam) for h in (hom @ s for s in SYMMETRIES) if (cam := _camera(h, size)) and cam.center[2] > 0]
     return min(seen, key=lambda c: c[1].center[1], default=None)
 
 
-def _landmarks(hom: np.ndarray, size: tuple[int, int]) -> dict[FloorLandmark, Point]:
+def landmarks(hom: np.ndarray, size: tuple[int, int]) -> dict[FloorLandmark, Point]:
     """Each floor landmark where ``hom`` puts it, normalized; those behind
     the camera or past OUTSIDE_FRAME are left for the user."""
     out = {}
@@ -370,12 +291,12 @@ def _normalized(point, size: tuple[int, int]) -> Point:
     return round(float(point[0]) / size[0], 4), round(float(point[1]) / size[1], 4)
 
 
-def _score(hom: np.ndarray, distance: np.ndarray, top: float) -> float:
-    found, missed = _coverage(hom, distance, top)
+def score(hom: np.ndarray, distance: np.ndarray, top: float) -> float:
+    found, missed = coverage(hom, distance, top)
     return found - 0.5 * missed
 
 
-def _coverage(hom: np.ndarray, distance: np.ndarray, top: float) -> tuple[float, float]:
+def coverage(hom: np.ndarray, distance: np.ndarray, top: float) -> tuple[float, float]:
     """Image length of the court's paint in view (the floor, inside the
     frame) that lies on a segment, and that lies on none. Each SCORE_CELL-px
     cell counts once, so a court folded onto one strong line counts as that
@@ -420,7 +341,7 @@ def _null_vector(a: np.ndarray) -> np.ndarray:
     return np.linalg.svd(a, full_matrices=a.shape[0] < a.shape[1])[2][-1]
 
 
-def _refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndarray | None:
+def refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndarray | None:
     """Re-solve the homography from every segment on a projected court line,
     minimising pixel distance from segment ends to their lines.
 
@@ -459,7 +380,7 @@ def _refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndar
     return hom
 
 
-def _paint_in_view(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> list[tuple[np.ndarray, np.ndarray]]:
+def paint_in_view(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> list[tuple[np.ndarray, np.ndarray]]:
     """One guide per court line with paint found on it, the line as the fit
     lays it: across the whole frame, and on past its edge to the court's end
     where that end lies outside — as a marker draws it, to cross the next line

@@ -13,10 +13,10 @@ from yp_video.court import annotations, camera, geometry, paint
 from yp_video.court.camera import Camera
 from yp_video.court.geometry import Fit
 from yp_video.court.positions import CourtSize
-from yp_video.extraction.court_prefill import court_prefill
+from yp_video.extraction.court_prefill import court_json, court_prefill, main_fields
 from yp_video.tracklets.store import tracks_path
 from yp_video.web import audit, court_positions, worklists
-from yp_video.web.r2_client import cut_frame_source, resolve_cut, sync_to_r2
+from yp_video.web.r2_client import resolve_cut, sync_to_r2
 from yp_video.web.schemas import DoneRequest
 
 router = APIRouter()
@@ -62,8 +62,8 @@ class CourtState(TypedDict):
 
 
 class CourtPrefill(TypedDict):
-    """The court found in the paint: guides, and the floor marks when the
-    fit is trusted (court/paint.Found)."""
+    """The main camera position's court: guides, and the floor marks when it
+    was accepted (extraction/court_prefill.main_fields)."""
 
     guides: list[paint.Segment]
     points: dict[geometry.FloorLandmark, paint.Point]
@@ -139,18 +139,19 @@ async def save_calibration(name: str, calibration: annotations.Calibration) -> C
 
 @router.get("/prefill/{name}")
 async def detect_prefill(name: str) -> CourtPrefill:
-    """The court found in the paint (court/paint.py): guides, and the floor
-    marks when the fit is trusted — drawn before the marking starts, saved
-    only with the user's first change."""
-    found = await asyncio.to_thread(_detect_prefill, name)
-    return {"guides": found.guides, "points": found.points} if found else {"guides": [], "points": {}}
+    """The main camera position's court (extraction/court_prefill.py): its
+    guides, and the floor marks when it was accepted — drawn before the
+    marking starts, saved only with the user's first change. Empty for a
+    video tracked before tracking kept the court's frames."""
+    guides, points = main_fields(await asyncio.to_thread(_detect_prefill, name))
+    return {"guides": guides, "points": points}
 
 
-def _detect_prefill(name: str) -> paint.Found | None:
-    video = _video(name)
-    if not tracks_path(video.stem).exists():
+def _detect_prefill(name: str) -> dict | None:
+    stem = _stem(name)
+    if not tracks_path(stem).exists():
         raise HTTPException(409, "No tracks yet: the court is found where the players stand")
-    return court_prefill(video.stem, cut_frame_source(video))
+    return court_json(court_prefill(stem, []))
 
 
 @router.get("/positions/{name}")

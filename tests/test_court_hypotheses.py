@@ -13,7 +13,7 @@ CORNERS = np.array([[0, 0], [18, 0], [18, 9], [0, 9]], np.float64).reshape(-1, 1
 
 def _corner_error(hom, truth):
     want = cv2.perspectiveTransform(CORNERS, truth).reshape(-1, 2)
-    return min(np.abs(cv2.perspectiveTransform(CORNERS, hom @ s).reshape(-1, 2) - want).max() for s in paint._SYMMETRIES)
+    return min(np.abs(cv2.perspectiveTransform(CORNERS, hom @ s).reshape(-1, 2) - want).max() for s in paint.SYMMETRIES)
 
 
 def _scene():
