@@ -51,6 +51,7 @@ from yp_video.person.seg import SEG_WEIGHTS
 from yp_video.person.seg_batch import BatchSegDetector, SpanFrame, span_frames
 from yp_video.tracklets import gta
 from yp_video.tracklets.store import (
+    save_court_frames,
     save_span_detections,
     save_track_masks,
     tracks_path,
@@ -90,6 +91,19 @@ def _pack_mask(mask: np.ndarray, box) -> np.ndarray:
     return np.packbits(crop.astype(bool))
 
 _detector = BatchSegDetector("RFDETRSegMedium", BATCH_SIZE)
+
+
+#: Frames kept for the court fit (court/autocal.py), spread over the rallies.
+COURT_FRAMES = 48
+
+
+def court_frame_picks(spans: list[tuple[int, int, int]], stride: int, n: int = COURT_FRAMES) -> list[int]:
+    """``n`` of the frames span_frames decodes for ``spans`` at ``stride``,
+    evenly spread over them in decode order (all of them when there are fewer)."""
+    decoded = [f for _, f0, f1 in spans for f in range(f0, f1 + 1, stride)]
+    if len(decoded) <= n:
+        return decoded
+    return [decoded[i] for i in np.round(np.linspace(0, len(decoded) - 1, n)).astype(int)]
 
 
 def track_video(
@@ -147,6 +161,8 @@ def track_video(
     res = _detector.resolution
     box_scale = np.array([frame_w / res, frame_h / res, frame_w / res, frame_h / res])
 
+    keep = frozenset(court_frame_picks(spans, stride))
+    court_frames: list[tuple[int, float, np.ndarray]] = []
     records: list[dict] = []
     masks_store: dict[str, np.ndarray] = {}
     span_detections: dict[int, np.ndarray] = {}
@@ -165,7 +181,7 @@ def track_video(
         tracks.clear()
 
     try:
-        with span_frames(cap, spans, stride=stride, resolution=res, name=f"track-decode-{stem}") as frames:
+        with span_frames(cap, spans, stride=stride, resolution=res, name=f"track-decode-{stem}", keep=keep) as frames:
             pending: list[SpanFrame] = []
             exhausted = False
             while not exhausted or pending:
@@ -178,7 +194,10 @@ def track_video(
                 if not pending:
                     break
                 detections = _detector.predict_batch([p.tensor for p in pending], TRACK_SCORE_THRESHOLD)
-                for (rally_id, frame_idx, _, _), det in zip(pending, detections):
+                for item, det in zip(pending, detections):
+                    rally_id, frame_idx = item.rally_id, item.frame
+                    if item.image is not None:
+                        court_frames.append((frame_idx, item.time, item.image))
                     if rally_id != current_rally:
                         # Rally boundary: batches may span it (detection is
                         # stateless) but the tracker must not.
@@ -252,5 +271,6 @@ def track_video(
     # Masks land first: the jsonl's mtime is what downstream caches key on,
     # so a reader never sees new tracks with the old masks.
     save_track_masks(stem, (MASK_H, MASK_W), masks_store)
+    save_court_frames(stem, court_frames)
     write_jsonl(tracks_path(stem), header, records)
     return counts

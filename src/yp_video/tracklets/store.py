@@ -5,6 +5,8 @@
                                  — the three arrays share an index
     tracks/<stem>_masks.npz      packed per-frame instance masks, one entry
                                  per tracklet keyed "{rally_id}:{track_id}"
+    tracks/<stem>_court_frames.npz  the frames the court is fitted on, JPEG at
+                                 height 1080, with their frame indices and times
 
 ``track_id`` restarts at 1 in every rally (one tracker per rally), so the
 identity of a tracklet is the PAIR — the composite key is what every
@@ -148,6 +150,45 @@ def save_track_masks(stem: str, mask_hw: tuple[int, int], masks: dict[str, np.nd
     path = tracks_masks_path(stem)
     with atomic_binary(path) as f:
         np.savez_compressed(f, _shape=np.array(mask_hw), **masks)
+
+
+COURT_FRAME_H = 1080
+COURT_JPEG_QUALITY = 95
+
+
+def court_frames_path(stem: str) -> Path:
+    return TRACKS_DIR / f"{stem}_court_frames.npz"
+
+
+def save_court_frames(stem: str, frames: list[tuple[int, float, np.ndarray]]) -> None:
+    """(frame, time, BGR image) per kept frame, scaled to height 1080 and
+    JPEG-encoded, atomically replaced."""
+    import cv2
+
+    encoded = {}
+    for i, (_, _, image) in enumerate(frames):
+        h, w = image.shape[:2]
+        if h != COURT_FRAME_H:
+            image = cv2.resize(image, (round(w * COURT_FRAME_H / h), COURT_FRAME_H), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, COURT_JPEG_QUALITY])
+        if not ok:
+            raise ValueError(f"court frame {i} of {stem} did not encode")
+        encoded[str(i)] = buf.ravel()
+    with atomic_binary(court_frames_path(stem)) as f:
+        np.savez(f, _frames=np.array([fr for fr, _, _ in frames], np.int64),
+                 _times=np.array([t for _, t, _ in frames], np.float64), **encoded)
+
+
+def load_court_frames(stem: str) -> list[tuple[int, float, np.ndarray]]:
+    """The frames save_court_frames kept, in order; [] when tracking kept none."""
+    import cv2
+
+    path = court_frames_path(stem)
+    if not path.exists():
+        return []
+    with np.load(path) as z:
+        return [(int(fr), float(t), cv2.imdecode(z[str(i)], cv2.IMREAD_COLOR))
+                for i, (fr, t) in enumerate(zip(z["_frames"], z["_times"]))]
 
 
 def load_track_masks(stem: str, rally_id: int, track_id: int) -> np.ndarray:

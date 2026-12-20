@@ -178,7 +178,7 @@ def detect_dense(
                 if not pending:
                     break
                 # Boxes only: the masks rfdetr's predict() post-processes are ~90% of its time.
-                for (_, frame_idx, seconds, _), (xyxy, confidence) in zip(
+                for (_, frame_idx, seconds, *_), (xyxy, confidence) in zip(
                     pending, _detector.predict_boxes([p.tensor for p in pending], DENSE_SCORE_FLOOR)
                 ):
                     frames.append(frame_idx)

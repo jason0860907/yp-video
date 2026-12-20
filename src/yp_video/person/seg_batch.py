@@ -14,7 +14,12 @@ import threading
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import numpy as np
+
 from yp_video.person.seg import PERSON_CLASS_ID
+
+#: Kept frames are scaled down to this height (the court fit's working height).
+COURT_FRAME_H = 1080
 
 # Producer→consumer buffer (in frames). Small: it only needs to bridge the
 # jitter between decode and inference, not hold a rally.
@@ -124,12 +129,20 @@ class SpanFrame(NamedTuple):
     time: float
     #: (C, res, res) float in [0, 1].
     tensor: object
+    #: The decoded BGR frame, no taller than COURT_FRAME_H, for frames in
+    #: ``span_frames``' ``keep``; None otherwise.
+    image: np.ndarray | None = None
 
 
 @contextmanager
-def span_frames(cap, spans: list[tuple[int, int, int]], *, stride: int, resolution: int, name: str):
+def span_frames(
+    cap, spans: list[tuple[int, int, int]], *, stride: int, resolution: int, name: str,
+    keep: frozenset[int] = frozenset(),
+):
     """Yield a ``SpanFrame`` per frame of the spans, decoded and
     preprocessed on a producer thread so the GPU never waits on ffmpeg or cv2.
+    Frames in ``keep`` also carry their decoded image (tracking keeps the
+    court's frames this way instead of decoding them again).
 
     Frame indices are cv2's (seek + grab). INTER_AREA tracks torchvision's
     antialiased downscale (matched-detection IoU 0.99 vs the in-model resize
@@ -169,7 +182,12 @@ def span_frames(cap, spans: list[tuple[int, int, int]], *, stride: int, resoluti
                     )
                     tensor = torch.from_numpy(rgb).permute(2, 0, 1).float().div_(255)
                     time = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-                    if not _put(SpanFrame(rally_id, frame_idx, time, tensor)):
+                    image = None
+                    if frame_idx in keep:
+                        h, w = frame.shape[:2]
+                        image = frame if h <= COURT_FRAME_H else cv2.resize(
+                            frame, (round(w * COURT_FRAME_H / h), COURT_FRAME_H), interpolation=cv2.INTER_AREA)
+                    if not _put(SpanFrame(rally_id, frame_idx, time, tensor, image)):
                         return
                 if stop.is_set():
                     return
