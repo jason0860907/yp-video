@@ -225,7 +225,7 @@ def _merge(segs: np.ndarray) -> list[tuple[np.ndarray, float, np.ndarray]]:
             points = np.vstack([segs[members, :2], segs[members, 2:]])
             weight = np.tile(length[members], 2)
             centre = weight @ points / weight.sum()
-            direction = np.linalg.svd((points - centre) * np.sqrt(weight[:, None]))[2][0]
+            direction = np.linalg.svd((points - centre) * np.sqrt(weight[:, None]), full_matrices=False)[2][0]
             line = np.array([-direction[1], direction[0], 0.0])
             line[2] = -line[:2] @ centre
         used |= members
@@ -414,6 +414,12 @@ def _matches(hom: np.ndarray, segs: np.ndarray, radius: float, angle: float):
         yield court_line, line, on
 
 
+def _null_vector(a: np.ndarray) -> np.ndarray:
+    """Right singular vector of the smallest singular value. The thin SVD gives
+    the same vector without building the rows × rows U of the full one."""
+    return np.linalg.svd(a, full_matrices=a.shape[0] < a.shape[1])[2][-1]
+
+
 def _refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndarray | None:
     """Re-solve the homography from every segment on a projected court line,
     minimising pixel distance from segment ends to their lines.
@@ -429,7 +435,10 @@ def _refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndar
     p1 = np.c_[segs[:, 2:], np.ones(len(segs))] @ scale.T
     weight = np.sqrt(np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]) / 50)
     for radius in REFINE_RADII:
-        g = np.linalg.inv(hom) @ unscale  # court ← scaled image
+        try:
+            g = np.linalg.inv(hom) @ unscale  # court ← scaled image
+        except np.linalg.LinAlgError:  # a degenerate hypothesis is no court
+            return None
         rows, hit = [], {0.0: 0, 1.0: 0}
         for court_line, _, on in _matches(hom, segs, radius, REFINE_ANGLE):
             if not on.any():
@@ -441,7 +450,7 @@ def _refine(hom: np.ndarray, segs: np.ndarray, size: tuple[int, int]) -> np.ndar
                 rows.append(np.einsum("i,nj->nij", court_line, p).reshape(-1, 9) * w_line[:, None])
         if min(hit.values()) < 2:  # one family alone leaves the fit free
             return None
-        g = np.linalg.svd(np.concatenate(rows))[2][-1].reshape(3, 3)
+        g = _null_vector(np.concatenate(rows)).reshape(3, 3)
         try:
             hom = np.linalg.inv(g @ scale)
         except np.linalg.LinAlgError:

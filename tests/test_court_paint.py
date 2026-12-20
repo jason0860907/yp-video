@@ -99,3 +99,12 @@ def test_court_guides_reads_the_floor_off_the_tracks(monkeypatch):
     assert len(found.guides) == len(LINES)
     # Spread over the tracked rallies, not the gaps between them.
     assert len(picked) == module.FRAMES and picked[0] == 0 and picked[-1] == 249
+
+
+def test_refine_degenerate_hypothesis_returns_none():
+    """A hypothesis with no inverse (four corners on one line) is not a court: no
+    refinement, and no LinAlgError out of the fit."""
+    singular = np.zeros((3, 3))
+    singular[2, 2] = 1.0
+    segs = np.array([[100.0, 900, 1800, 880], [300, 500, 1600, 520], [500, 1000, 700, 400]])
+    assert paint._refine(singular, segs, (W, H)) is None
