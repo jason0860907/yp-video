@@ -79,7 +79,8 @@ def visible(theta, pts, ids, size, top, floor) -> tuple[np.ndarray, np.ndarray]:
     ok = (depth(theta, pts) > 0.5) & (xy[:, 0] > 2) & (xy[:, 0] < w - 3) & (xy[:, 1] > 2) & (xy[:, 1] < hgt - 3)
     ok &= (xy[:, 1] > top) | tape
     if floor is not None:
-        x = np.clip(xy[:, 0].astype(int), 0, w - 1); y = np.clip(xy[:, 1].astype(int), 0, hgt - 1)
+        x = np.clip(xy[:, 0].astype(int), 0, w - 1)
+        y = np.clip(xy[:, 1].astype(int), 0, hgt - 1)
         ok &= floor[y, x] | tape
     return xy, ok
 

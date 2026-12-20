@@ -26,7 +26,9 @@ JUMP_TOL = 0.08       # × box height: feet this much above the ground level on 
 
 def _track(rec, mask, w, h):
     """One tracklet's ground points (frames, x, y in px, boxes px) and which are kept."""
-    fr = np.asarray(rec["frames"]); b = np.asarray(rec["boxes"], np.float64); sc = np.asarray(rec["scores"])
+    fr = np.asarray(rec["frames"])
+    b = np.asarray(rec["boxes"], np.float64)
+    sc = np.asarray(rec["scores"])
     x = (b[:, 0] + b[:, 2]) / 2
     if mask is not None and len(mask) == len(fr):
         rows = mask.any(axis=2)                                       # (n, H)
@@ -58,7 +60,9 @@ def _occluded(frames, boxes, feet_y):
     for g in np.split(order, cuts):
         if len(g) < 2:
             continue
-        bx = boxes[g]; fy = feet_y[g]; fx = (bx[:, 0] + bx[:, 2]) / 2
+        bx = boxes[g]
+        fy = feet_y[g]
+        fx = (bx[:, 0] + bx[:, 2]) / 2
         for a in range(len(g)):
             cover = (bx[:, 3] > bx[a, 3] + 0.005) & (bx[:, 1] < fy[a]) & (bx[:, 0] < fx[a]) & (bx[:, 2] > fx[a])
             cover[a] = False
@@ -75,7 +79,11 @@ def ground_points(records: list[dict], masks: Mapping | None, frame_size: tuple[
     for rec in records:
         m = masks[track_key(rec["rally_id"], rec["track_id"])] if masks is not None else None
         fr, x, y, b, keep = _track(rec, m, w, h)
-        F.append(fr); X.append(x / w); Y.append(y / h); B.append(b / [w, h, w, h]); K.append(keep)
+        F.append(fr)
+        X.append(x / w)
+        Y.append(y / h)
+        B.append(b / [w, h, w, h])
+        K.append(keep)
     if not F:
         return np.empty((0, 2)), np.empty(0, int)
     F, X, Y, B, K = (np.concatenate(a) for a in (F, X, Y, B, K))

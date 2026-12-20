@@ -36,7 +36,8 @@ def shift(fa, fb, size: tuple[int, int]) -> float | None:
     m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(da, db)
     if len(m) < MIN_INLIERS:
         return None
-    a = np.float32([ka[x.queryIdx].pt for x in m]); b = np.float32([kb[x.trainIdx].pt for x in m])
+    a = np.float32([ka[x.queryIdx].pt for x in m])
+    b = np.float32([kb[x.trainIdx].pt for x in m])
     H, inl = cv2.findHomography(a, b, cv2.RANSAC, 3.0)
     if H is None or inl.sum() < MIN_INLIERS:
         return None
@@ -55,16 +56,20 @@ def positions(frames: list[np.ndarray]) -> tuple[list[int], list[int]]:
     refs, label = [], []
     for i, ft in enumerate(feats):
         if not refs:
-            refs.append(i); label.append(0); continue
+            refs.append(i)
+            label.append(0)
+            continue
         cur = label[-1]
         s = shift(feats[refs[cur]], ft, size)
         if s is None or s <= SEG_PX:
-            label.append(cur); continue
+            label.append(cur)
+            continue
         back = [(b, k) for k, r in enumerate(refs) if k != cur and (b := shift(feats[r], ft, size)) is not None and b <= SEG_PX]
         if back:
             label.append(min(back)[1])
         else:
-            refs.append(i); label.append(len(refs) - 1)
+            refs.append(i)
+            label.append(len(refs) - 1)
     counts = {k: label.count(k) for k in set(label)}
     return label, [k for k, n in sorted(counts.items(), key=lambda x: -x[1]) if n >= MIN_FRAMES]
 

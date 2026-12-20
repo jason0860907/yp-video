@@ -22,7 +22,7 @@ from scipy.optimize import least_squares
 from yp_video.court import net, paint
 from yp_video.court.geometry import COURT_LENGTH, COURT_WIDTH
 from yp_video.court.net import HIT_PX, NL, PER_M
-from yp_video.court.pinhole import center, hom_of, normals, plausible_camera, project
+from yp_video.court.pinhole import hom_of, normals, plausible_camera, project
 from yp_video.court.stripes import FULL_STRIPE, MIN_STRIPE, search, stripe_profile
 
 #: Search radii (px) of the successive refinements, coarse to fine.
@@ -325,9 +325,9 @@ def alternatives(theta, h, ev: Evidence) -> list[np.ndarray]:
         pk[:, [0, -1]] = False
         along = nrm[tape].mean(0) / np.linalg.norm(nrm[tape].mean(0))
         for sign in (-1, 1):
-            I, J = np.nonzero(pk & (sign * tt > 0))
-            line = image_line(xy[tape][I] + tt[J][:, None] * nrm[tape][I], rng, idx=I, normal=along)
-            if line is not None and len(np.unique(I[line[2]])) >= ALT_SHARE * len(tape):
+            row, col = np.nonzero(pk & (sign * tt > 0))
+            line = image_line(xy[tape][row] + tt[col][:, None] * nrm[tape][row], rng, idx=row, normal=along)
+            if line is not None and len(np.unique(row[line[2]])) >= ALT_SHARE * len(tape):
                 solve(tape, line[0], line[1], (K < NL) & held)
     for k in range(NL):
         sel = np.flatnonzero(K == k)

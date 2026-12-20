@@ -169,7 +169,8 @@ def beats(f, g, size, top, struck=False, alike=True) -> bool:
         return a > b
     if not struck and (k := odd_line(f, g, size, top)) is not None and f[3]["per"].get(k, 0) - g[3]["per"].get(k, 0) >= LINE_DECIDES:
         return True
-    both = lambda x: len({p[0] for p in x[3]["posts"]}) == 2
+    def both(x):
+        return len({p[0] for p in x[3]["posts"]}) == 2
     return both(f) and not both(g)
 
 
@@ -184,8 +185,10 @@ def decide(fits, size, top, feet) -> Decision:
         return Decision("ASK", "no fit", None, [])
     why_not = [impossible(f, size, feet) for f in fits]
     ok = [f for f, w in zip(fits, why_not) if w is None]
-    hom = lambda f: hom_of(f[1], size)
-    far = lambda f, g: apart(hom(g), hom(f), size, top) > FAR_PX
+    def hom(f):
+        return hom_of(f[1], size)
+    def far(f, g):
+        return apart(hom(g), hom(f), size, top) > FAR_PX
     pick = ok[0] if ok else fits[0]
     for f in ok[1:]:
         if f[0] >= AMBIGUOUS * ok[0][0] and far(f, pick) and beats(f, pick, size, top):
@@ -204,7 +207,8 @@ def decide(fits, size, top, feet) -> Decision:
     tag = tag_of(pick, size, ratio)
     q = quality(pick[3], size)
     shown = [{"fit": f, "struck": w, "ratio": round(f[0] / pick[0], 2) if pick[0] > 0 else None, "tag": tag_of(f, size)} for f, w in alts]
-    ask = lambda why: Decision("ASK", why, pick, shown)
+    def ask(why):
+        return Decision("ASK", why, pick, shown)
     if not ok:
         return ask(f"every court contradicts the scene: {why_not[0]}: " + tag)
     if not grounded(pick[3], size):
@@ -273,17 +277,21 @@ def agree(own: Decision, D: Decision, fits, votes, size, top, feet) -> Decision:
     court and differ where neither sees a line, and this view's best fit of the two is kept."""
     if not votes:
         return own
-    hom = lambda f: hom_of(f[1], size)
+    def hom(f):
+        return hom_of(f[1], size)
     mine = [(None, hom(own.pick), 1.0 if own.decision == "ACCEPT" else 0.5, center(own.pick[1]))] if own.pick is not None else []
-    one = lambda a, b: apart(a[1], b[1], size, top) <= FAR_PX or same_place(a[3], b[3])
+    def one(a, b):
+        return apart(a[1], b[1], size, top) <= FAR_PX or same_place(a[3], b[3])
     groups = []
     for v in mine + votes:
         g = next((g for g in groups if one(g[0], v)), None)
         (g.append(v) if g is not None else groups.append([v]))
-    weight = lambda g: sum(v[2] for v in g)
+    def weight(g):
+        return sum(v[2] for v in g)
     groups.sort(key=weight, reverse=True)
     win, rest = groups[0], groups[1:]
-    names = lambda g: ", ".join(v[0] or "own" for v in g)
+    def names(g):
+        return ", ".join(v[0] or "own" for v in g)
     if rest and weight(rest[0]) >= weight(win):
         if own.decision == "ACCEPT" and any(v[2] == 1.0 for v in rest[0] + win if v[0]):
             other = next(g for g in (win, rest[0]) if mine[0] not in g)

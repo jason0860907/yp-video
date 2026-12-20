@@ -140,6 +140,7 @@ def region_segments(region: np.ndarray | None) -> np.ndarray:
         return np.empty((0, 4))
     segs = found.reshape(-1, 4).astype(np.float64)
     length = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1])
-    border = lambda x, y: (x < 6) | (x > w - 7) | (y < 6) | (y > h - 7)
+    def border(x, y):
+        return (x < 6) | (x > w - 7) | (y < 6) | (y > h - 7)
     keep = (length > 40) & ~(border(segs[:, 0], segs[:, 1]) & border(segs[:, 2], segs[:, 3]))
     return segs[keep]

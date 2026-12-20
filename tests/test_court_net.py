@@ -18,7 +18,8 @@ def test_best_h_recovers_net_height(height):
     h = net.best_h(THETA, stripes.paint_map(bg, top), SIZE, top, net.H_COARSE, None)
     # every height whose tapes land within HIT_PX of the real ones hits alike, and the lowest of them
     # wins: the tape found lies within HIT_PX of the real one, not the height within one grid step
-    ends = lambda z: pinhole.project(THETA, np.array([[9, 0, z], [9, 9, z]]), SIZE)
+    def ends(z):
+        return pinhole.project(THETA, np.array([[9, 0, z], [9, 9, z]]), SIZE)
     assert np.abs(ends(h) - ends(height)).max() <= net.HIT_PX
 
 

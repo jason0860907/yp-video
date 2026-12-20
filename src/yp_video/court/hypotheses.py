@@ -149,7 +149,7 @@ def paint_candidates(bg: np.ndarray, top: float, floor: np.ndarray | None, extra
 
 
 def family_vp(lines) -> np.ndarray:
-    L = np.array([l / np.linalg.norm(l[:2]) for l in lines])
+    L = np.array([ln / np.linalg.norm(ln[:2]) for ln in lines])
     return np.linalg.svd(L)[2][-1]
 
 
@@ -259,11 +259,15 @@ def rotations(v_along, v_across, v_up, f, size) -> list[np.ndarray]:
         elif dz is not None and dx is not None:
             if sy < 0:
                 continue
-            x = sx * dx; z = dz; y = np.cross(z, x)
+            x = sx * dx
+            z = dz
+            y = np.cross(z, x)
         elif dz is not None and dy is not None:
             if sx < 0:
                 continue
-            y = sy * dy; z = dz; x = np.cross(y, z)
+            y = sy * dy
+            z = dz
+            x = np.cross(y, z)
         else:
             continue
         if z[1] > 0:   # world up must point up the image
@@ -278,8 +282,8 @@ def translations(R, f, size, along, across) -> list[np.ndarray]:
     """Camera translations for every assignment of two lines of one family and one of the other
     to court lines (in one batch: each is a 3×3 linear system)."""
     k = K(f, size)
-    ma = [k.T @ l for l in along]
-    mc = [k.T @ l for l in across]
+    ma = [k.T @ ln for ln in along]
+    mc = [k.T @ ln for ln in across]
     rx, ry = R[:, 0], R[:, 1]
     A, b = [], []
     for two, one, n_two, n_one in ((ma, mc, _ALONG_Y, _ACROSS_X), (mc, ma, _ACROSS_X, _ALONG_Y)):
@@ -292,7 +296,8 @@ def translations(R, f, size, along, across) -> list[np.ndarray]:
             for ci, cj in itertools.combinations(n_two, 2):
                 for m in range(len(one)):
                     for cm in n_one:
-                        A.append((two[i], two[j], one[m])); b.append((b_two[i, ci], b_two[j, cj], b_one[m, cm]))
+                        A.append((two[i], two[j], one[m]))
+                        b.append((b_two[i, ci], b_two[j, cj], b_one[m, cm]))
     if not A:
         return []
     A, b = np.array(A), np.array(b)
