@@ -124,3 +124,30 @@ def test_anchors_off_leave_the_fit_unchanged():
     b = fit_all(THETA, ev, "t", anchors=None)
     assert [f.score for f in a] == [f.score for f in b] and all(np.array_equal(f.theta, g.theta) for f, g in zip(a, b))
     assert set(LANDMARKS) >= set(_truth())
+
+
+def test_a_landmark_the_frame_cannot_hold_is_left_out():
+    """A landmark the aligned court puts past OUTSIDE_FRAME (the person could only mark it at the limit) is
+    left out of the aligned marks, which stay a valid calibration."""
+    theta = look_at((0.0, -2.0, 2.0), focal_h=1.5)
+    court = np.array([[x, y, 0.0] for x, y in LANDMARKS.values()])
+    truth = dict(zip(LANDMARKS, (pinhole.project(theta, court, SIZE) / SIZE).tolist()))
+    assert truth["left_near"][1] > 2.0
+    marks = _marks(truth, 8)
+    marks["left_near"] = (max(truth["left_near"][0], -1.0), 2.0)
+    out = assist.assist(_cal(marks), _evidence(theta))
+    assert out.mode == "aligned" and "left_near" not in out.calibration.points
+    assert Calibration.model_validate(out.calibration.model_dump()) == out.calibration
+
+
+def test_evidence_saved_at_the_rounded_width_still_aligns():
+    """1366×768 is 1920.9 px wide at 1080: the court frames are kept 1921 wide, the calibration size rounds
+    down. The marks are normalised, so the evidence's own size is the one to align at."""
+    size = (1921, 1080)
+    theta = look_at((-4.0, -5.0, 2.4), size=size)
+    truth = paint.landmarks(paint.oriented(pinhole.hom_of(theta, size), size)[0], size)
+    bg, boxes, scores, feet = render(theta, size)
+    ev = PositionEvidence(bg, paint.floor_top(boxes, scores) * size[1], boxes, scores, feet)
+    marks = _marks(truth, 10)
+    out = assist.assist(Calibration(frame_size=(1366, 768), points=marks, net_height_m=2.24), ev)
+    assert out.mode == "aligned"

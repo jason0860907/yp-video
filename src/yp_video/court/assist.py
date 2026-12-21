@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 
 from yp_video.court import autocal, geometry, net, paint
-from yp_video.court.annotations import Calibration
+from yp_video.court.annotations import OUTSIDE_FRAME, Calibration
 from yp_video.court.evidence import PositionEvidence
 from yp_video.court.fit import (
     Anchors,
@@ -75,10 +75,12 @@ def assist(calibration: Calibration, ev: PositionEvidence | None) -> Assisted:
 
     if ev is None or len(floor) < geometry.MIN_POINTS:
         return kept()
-    size = autocal.working_size(calibration.frame_size)
-    if (ev.bg.shape[1], ev.bg.shape[0]) != size:       # evidence of another frame shape: not these marks'
+    # The marks are normalised: aligned at the evidence's own size (its width rounded as the court frames
+    # were kept), unless the evidence is of another frame shape.
+    size = w, h = ev.bg.shape[1], ev.bg.shape[0]
+    fw, fh = calibration.frame_size
+    if abs(fw / fh - w / h) > autocal.ASPECT_TOL * w / h:
         return kept()
-    w, h = size
     names = list(floor)
     court = np.array([LANDMARKS[k] for k in names], float)
     img = np.array([[x * w, y * h] for x, y in floor.values()])
@@ -114,9 +116,14 @@ def assist(calibration: Calibration, ev: PositionEvidence | None) -> Assisted:
     far = [k for k, m in zip([k for k, v in zip(names, seen) if v], moved) if m > MOVED_PX * sc]
     if far or impossible(pick, size, fe.feet) is not None:
         return kept("review", far, contradict, hit)
-    xy = project(pick.theta, named, size)
-    points = {**calibration.points, **{k: (float(x / w), float(y / h)) for k, (x, y) in zip(names, xy)}}
-    return Assisted("aligned", calibration.model_copy(update={"points": points}), [], contradict, hit)
+    # Each landmark where the aligned court puts it; one the frame's marks cannot hold (past OUTSIDE_FRAME, or
+    # behind the camera) is left out rather than kept where the person had to guess it.
+    xy = project(pick.theta, named, size) / (w, h)
+    held = (depth(pick.theta, named) > 0) & (np.abs(xy - 0.5) <= 0.5 + OUTSIDE_FRAME).all(1)
+    points = {k: p for k, p in calibration.points.items() if k not in LANDMARKS} \
+        | {k: (float(x), float(y)) for k, (x, y), ok in zip(names, xy, held) if ok}
+    aligned = Calibration.model_validate({**calibration.model_dump(), "points": points})
+    return Assisted("aligned", aligned, [], contradict, hit)
 
 
 def _as_seen(theta, court: np.ndarray, marks: np.ndarray, seen: np.ndarray, size) -> np.ndarray:
