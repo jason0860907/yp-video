@@ -66,6 +66,20 @@ class Evidence(NamedTuple):
     feet: np.ndarray
 
 
+class Anchors(NamedTuple):
+    """A person's floor marks held while refining (court/assist.py): each landmark's court point (n, 3),
+    where it was marked (n, 2, px) and 1 / the marks' accuracy (px): one residual pair per mark."""
+    world: np.ndarray
+    image: np.ndarray
+    weight: float
+
+
+def _anchored(anchors: Anchors | None, theta, size) -> np.ndarray:
+    if anchors is None:
+        return np.empty(0)
+    return anchors.weight * (project(theta, anchors.world, size) - anchors.image).ravel()
+
+
 class Fit(NamedTuple):
     score: float
     theta: np.ndarray
@@ -73,11 +87,12 @@ class Fit(NamedTuple):
     info: dict
 
 
-def refine(theta, ev: Evidence, h, radii, *, floor_only=False):
+def refine(theta, ev: Evidence, h, radii, *, floor_only=False, anchors: Anchors | None = None):
     """ICP-style: each round every in-view sample looks along its normal for the paint within the
     round's radius, and the camera moves to put the samples there. ``floor_only``: the floor paint
     alone; otherwise also both tapes at height h and the posts (foot on the centre line, tape meeting
-    the post), and a 9-parameter theta pays PP_PRIOR for its principal-point offset."""
+    the post), and a 9-parameter theta pays PP_PRIOR for its principal-point offset. ``anchors``: a
+    person's marks, held too."""
     size = ev.size
     pts, dirs, ids = net.floor_samples() if floor_only else net.samples(h)
     for radius in radii:
@@ -108,7 +123,7 @@ def refine(theta, ev: Evidence, h, radii, *, floor_only=False):
                           POST_W * ((tp * plines[:, :2]).sum(1) + plines[:, 2])]   # tape meets the post
             if len(t) > 7:                                                         # the principal point's offset costs
                 r = np.r_[r, PP_PRIOR * np.asarray(t[7:9])]
-            return r
+            return np.r_[r, _anchored(anchors, t, size)]
 
         theta = least_squares(resid, theta, loss="soft_l1", f_scale=SOFT * 2 if radius > 8 else SOFT, max_nfev=200).x
     return theta
@@ -224,19 +239,20 @@ def quality(info: dict, size) -> dict:
             "net": per.get(NL, 0.0), "net_len": ln.get(NL, 0.0), "feet_on": info["feet_on"]}
 
 
-def fit_all(theta0, ev: Evidence, src: str) -> list[Fit]:
+def fit_all(theta0, ev: Evidence, src: str, anchors: Anchors | None = None) -> list[Fit]:
     """Every start's result (not only the best): the final ranking decides. Starts: the candidate as
     it stands, it refined with net and posts, it refined on the floor alone, and that refined with net
-    and posts (a net at a wrongly assumed height may have bent the camera to fit it)."""
+    and posts (a net at a wrongly assumed height may have bent the camera to fit it). ``anchors``: a
+    person's marks, held in every refinement."""
     if theta0 is None or not plausible_camera(theta0):
         return []
     size = ev.size
     h = net.best_h(theta0, ev.lab, size, ev.top, net.H_COARSE, ev.floor)
-    starts = [(theta0, h, "as is"), (refine(theta0, ev, h, RADII), h, "joint")]
-    tf = refine(theta0, ev, None, RADII, floor_only=True)
+    starts = [(theta0, h, "as is"), (refine(theta0, ev, h, RADII, anchors=anchors), h, "joint")]
+    tf = refine(theta0, ev, None, RADII, floor_only=True, anchors=anchors)
     if tf is not None and plausible_camera(tf):
         hf = net.best_h(tf, ev.lab, size, ev.top, net.H_COARSE, ev.floor)
-        starts += [(tf, hf, "floor"), (refine(tf, ev, hf, RADII), hf, "floor+joint")]
+        starts += [(tf, hf, "floor"), (refine(tf, ev, hf, RADII, anchors=anchors), hf, "floor+joint")]
     out = []
     for t, hh, tag in starts:
         if t is None or not plausible_camera(t):
@@ -279,13 +295,13 @@ def image_line(q, rng, idx=None, normal=None):
     return n, c, np.abs(q @ n + c) < ALT_LINE_PX
 
 
-def alternatives(theta, h, ev: Evidence) -> list[np.ndarray]:
+def alternatives(theta, h, ev: Evidence, anchors: Anchors | None = None) -> list[np.ndarray]:
     """The fit with one floor line moved onto the nearest other straight stripe beside it (either side),
     the camera re-solved with the other lines held where they are: starts a refinement never reaches
     when a strong edge beside a line (a wall foot, a netting base) holds it there. Likewise the top tape
     moved onto the straight stripe along it, above or below, within TAPE_REACH_M, with the floor held:
     a court whose floor lies right but whose camera height is wrong puts its tape far off the net,
-    beyond a refinement's reach."""
+    beyond a refinement's reach. ``anchors``: a person's marks, held in every solve."""
     size, lab = ev.size, ev.lab
     pts, dirs, ids = net.samples(h)
     xy, ok = net.visible(theta, pts, ids, size, ev.top, ev.floor)
@@ -307,11 +323,12 @@ def alternatives(theta, h, ev: Evidence) -> list[np.ndarray]:
         P, Nn = pts[keep], nrm[keep]
         target = xy[keep] + off[keep, None] * Nn
         Q = pts[sel]
-        x = least_squares(lambda x: np.r_[((project(x, P, size) - target) * Nn).sum(1), project(x, Q, size) @ n + c],
+        x = least_squares(lambda x: np.r_[((project(x, P, size) - target) * Nn).sum(1), project(x, Q, size) @ n + c,
+                                          _anchored(anchors, x, size)],
                           theta, loss="soft_l1", f_scale=SOFT, max_nfev=200).x
         if not plausible_camera(x):
             return
-        x = refine(x, ev, net.best_h(x, lab, size, ev.top, net.H_COARSE, ev.floor), (6, 4))
+        x = refine(x, ev, net.best_h(x, lab, size, ev.top, net.H_COARSE, ev.floor), (6, 4), anchors=anchors)
         if x is not None and plausible_camera(x):
             out.append(x)
 

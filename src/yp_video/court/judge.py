@@ -224,7 +224,7 @@ def decide(fits, size, top, feet) -> Decision:
                     + (f" (net/posts outrank {ratio:.2f})" if rivals else ""), pick, shown)
 
 
-def reseat(fits, ev: Evidence) -> list[Fit]:
+def reseat(fits, ev: Evidence, anchors: F.Anchors | None = None) -> list[Fit]:
     """The leading court (best not contradicting the scene; when every court does, the best) with each
     floor line, and the top tape, in turn re-seated on the stripe beside it (fit.alternatives). Such a
     court replaces the lead, and every court within FAR_PX of the lead with it, when it scores higher
@@ -232,14 +232,14 @@ def reseat(fits, ev: Evidence) -> list[Fit]:
     in view counting as 0; it holds the players' feet as well, within FEET_TOL). Rivals were not
     re-seated, so a re-seat lifting the lead's score by less than 1/AMBIGUOUS keeps the lead's score
     (info["lead"]) for decide to weigh rivals against; one lifting it by more found the paint the lead
-    missed and stands on its own score."""
+    missed and stands on its own score. ``anchors``: a person's marks, held in every re-seat."""
     size, top, feet = ev.size, ev.top, ev.feet
     lead = max((f for f in fits if impossible(f, size, feet) is None), key=lambda f: f[0], default=None)
     lead = lead or max(fits, key=lambda f: f[0], default=None)
     if lead is None:
         return fits
-    better = [f for th0 in F.alternatives(lead[1], lead[2], ev)
-              for f in F.fit_all(th0, ev, "alt " + lead[3]["src"])
+    better = [f for th0 in F.alternatives(lead[1], lead[2], ev, anchors)
+              for f in F.fit_all(th0, ev, "alt " + lead[3]["src"], anchors)
               if f[0] > lead[0] and (f[3]["net_contig"] or 0) >= (lead[3]["net_contig"] or 0) and f[3]["feet_on"] >= lead[3]["feet_on"] - FEET_TOL
               and impossible(f, size, feet) is None]
     if not better:
