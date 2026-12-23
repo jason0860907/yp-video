@@ -170,7 +170,7 @@ def identify_players(
         event_frames={e["frame"] for e in events}, on_progress=_banded(on_progress, "tracking"),
     )
     # The court needs only what tracking kept; it runs beside the GPU stages below.
-    court_run = CourtRun(court_job, stem, list(court_calibrations),
+    court_run = CourtRun(court_job, stem, str(video_path), list(court_calibrations),
                          None if court_evidence is None else str(court_evidence))
     try:
         ball = track_ball(video_path, _touch_frames(stem), on_progress=_banded(on_progress, "ball"))

@@ -23,18 +23,86 @@ def _view(dx, dy=0):
 
 
 def test_two_positions_split():
-    labels, kept = moves.positions([_view(0)] * 30 + [_view(120)] * 18)
+    labels, kept, _ = moves.positions([_view(0)] * 30 + [_view(120)] * 18)
     assert labels == [0] * 30 + [1] * 18 and kept == [0, 1]
 
 
 def test_return_rejoins():
-    labels, kept = moves.positions([_view(0)] * 10 + [_view(120)] * 10 + [_view(0)] * 10)
+    labels, kept, _ = moves.positions([_view(0)] * 10 + [_view(120)] * 10 + [_view(0)] * 10)
     assert labels == [0] * 10 + [1] * 10 + [0] * 10 and kept == [0, 1]
 
 
 def test_no_kept_position_when_every_frame_moves():
-    labels, kept = moves.positions([_view(25 * i) for i in range(12)])
+    labels, kept, _ = moves.positions([_view(25 * i) for i in range(12)])
     assert len(set(labels)) == 12 and kept == []
+
+
+def test_a_dropped_frame_near_a_kept_position_takes_its_time_only():
+    # _view(30) stays with the brief _view(20) it follows, yet lies 10 px from the kept _view(40):
+    # its time goes there (homes), its image does not (labels: the position's background)
+    labels, kept, homes = moves.positions([_view(0)] * 10 + [_view(20)] + [_view(30)] * 2 + [_view(40)] * 12)
+    assert kept == [2, 0] and labels == [0] * 10 + [1] * 3 + [2] * 12
+    assert homes == [0] * 10 + [1] + [2] * 14
+
+
+def _clock(views, dt=25.0):
+    """(frame, time, image) of views seen dt s apart at 30 fps, as tracking samples a video."""
+    return [(round(i * dt * 30), i * dt, v) for i, v in enumerate(views)]
+
+
+def test_a_brief_position_the_camera_holds_is_kept():
+    frames = _clock([_view(0)] * 10 + [_view(60)] * 2 + [_view(120)] * 10)
+    asked = []
+
+    def more(times):
+        asked.extend(times)
+        return [(round(t * 30), t, _view(60)) for t in times]
+
+    frames, labels, kept, homes = moves.settle(frames, more)
+    assert sorted(asked) == sorted(t + o for t in (250.0, 275.0) for o in moves.NEAR_S)
+    assert [t for _, t, _ in frames] == sorted(t for _, t, _ in frames) and len(frames) == 30
+    brief = {labels[i] for i, (_, t, _) in enumerate(frames) if 244 <= t <= 281}
+    assert len(kept) == 3 and len(brief) == 1 and brief <= set(kept) and homes == labels
+    # the positions it did not leave keep their frames: their backgrounds stay as they were
+    assert [k for (_, t, _), k in zip(frames, labels) if t < 244] == [0] * 10
+    assert [k for (_, t, _), k in zip(frames, labels) if t > 281] == [2] * 10
+
+
+def test_a_brief_position_the_camera_passes_through_stays_dropped():
+    frames = _clock([_view(0)] * 10 + [_view(60)] * 2 + [_view(120)] * 10)
+    passing = iter(_view(60, 30 * k) for k in range(1, 9))
+    frames, labels, kept, _ = moves.settle(frames, lambda times: [(round(t * 30), t, next(passing)) for t in times])
+    assert len(kept) == 2 and labels[10] not in kept
+
+
+def test_a_brief_position_the_camera_wobbles_around_stays_dropped():
+    # a broadcast camera: around its samples the view stays within SEG_PX yet never holds still;
+    # its near-identical views would vote for each other's court
+    frames = _clock([_view(0)] * 10 + [_view(60)] * 2 + [_view(120)] * 10)
+    wobble = iter(_view(60 + d) for d in (9, -9, 10, -10) * 2)
+    out, labels, kept, _ = moves.settle(frames, lambda times: [(round(t * 30), t, next(wobble)) for t in times])
+    assert out == frames and len(kept) == 2 and labels[10] not in kept
+
+
+def test_a_camera_that_seldom_holds_still_is_not_looked_at_again():
+    # a hand-held or broadcast camera: most samples are brief views; looking again only multiplies them
+    frames = _clock([_view(0)] * 10 + [_view(60, 20 * k) for k in range(1, 13)])
+
+    def more(times):
+        raise AssertionError("asked for frames")
+
+    out, labels, kept, _ = moves.settle(frames, more)
+    assert out == frames and kept == [0]
+
+
+def test_no_brief_position_asks_for_no_frames():
+    frames = _clock([_view(0)] * 10 + [_view(120)] * 10)
+
+    def more(times):
+        raise AssertionError("asked for frames")
+
+    out, labels, kept, _ = moves.settle(frames, more)
+    assert out == frames and labels == [0] * 10 + [1] * 10 and kept == [0, 1]
 
 
 def test_carry_follows_shift():

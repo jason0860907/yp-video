@@ -2,8 +2,8 @@
 which ships it in its result so the app pre-draws it — and for the labeling page.
 
 Tracking keeps the frames the court is fitted on (tracklets/store.save_court_frames) and knows
-where the players stand. A video tracked before those frames were kept has no court until it is
-tracked again.
+where the players stand; a view seen too briefly in them is looked at again in the video itself
+(frames_at). A video tracked before those frames were kept has no court until it is tracked again.
 
 Identify runs the fit in a process of its own beside its GPU stages (CourtRun): a court that fails
 or hangs costs the court, never the identification; a court whose identify was killed ends itself.
@@ -18,6 +18,7 @@ import threading
 import time
 from multiprocessing import get_context
 
+from yp_video.core.frames import read_frames
 from yp_video.court import autocal, evidence
 from yp_video.tracklets.store import load_court_frames, open_track_masks, tracklet_data
 
@@ -28,9 +29,16 @@ log = logging.getLogger(__name__)
 COURT_TIMEOUT_S = 300
 
 
-def court_prefill(stem: str, calibrations: list[dict]) -> autocal.AutoCourt | None:
-    """Every camera position of this tracked video; None when tracking kept no frames.
-    ``calibrations``: courts settled in the same folder (autocal.seeds_from_calibrations)."""
+def frames_at(video: str, fps: float):
+    """times -> [(frame number, time s, image BGR)] of ``video`` (a path or URL), those that decode."""
+    def at(times: list[float]) -> list:
+        return [(f, f / fps, im) for f, im in read_frames(video, {round(t * fps) for t in times}) if im is not None]
+    return at
+
+
+def court_prefill(stem: str, video: str, calibrations: list[dict]) -> autocal.AutoCourt | None:
+    """Every camera position of this tracked video (``video``: its path or URL); None when tracking
+    kept no frames. ``calibrations``: courts settled in the same folder (autocal.seeds_from_calibrations)."""
     frames = load_court_frames(stem)
     if not frames:
         return None
@@ -39,7 +47,7 @@ def court_prefill(stem: str, calibrations: list[dict]) -> autocal.AutoCourt | No
     seeds = autocal.seeds_from_calibrations(calibrations, autocal.working_size(frame_size))
     masks = open_track_masks(stem)
     try:
-        return autocal.calibrate(frames, data.records, masks, frame_size, seeds)
+        return autocal.calibrate(frames, data.records, masks, frame_size, seeds, frames_at(video, data.meta["fps"]))
     finally:
         if masks is not None:
             masks.close()
@@ -49,9 +57,9 @@ def court_json(court: autocal.AutoCourt | None) -> dict | None:
     return None if court is None else autocal.to_json(court)
 
 
-def court_job(stem: str, calibrations: list[dict], evidence_dir: str | None) -> dict | None:
+def court_job(stem: str, video: str, calibrations: list[dict], evidence_dir: str | None) -> dict | None:
     """court_prefill as identify ships it, each position's evidence written to ``evidence_dir``."""
-    court = court_prefill(stem, calibrations)
+    court = court_prefill(stem, video, calibrations)
     if court is not None and evidence_dir:
         evidence.save(evidence_dir, court.evidence)
     return court_json(court)

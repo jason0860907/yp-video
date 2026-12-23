@@ -16,7 +16,7 @@ from yp_video.court.positions import CourtSize
 from yp_video.extraction.court_prefill import court_json, court_prefill, main_fields
 from yp_video.tracklets.store import tracks_path
 from yp_video.web import audit, court_positions, worklists
-from yp_video.web.r2_client import resolve_cut, sync_to_r2
+from yp_video.web.r2_client import cut_frame_source, resolve_cut, sync_to_r2
 from yp_video.web.schemas import DoneRequest
 
 router = APIRouter()
@@ -151,7 +151,7 @@ def _detect_prefill(name: str) -> dict | None:
     stem = _stem(name)
     if not tracks_path(stem).exists():
         raise HTTPException(409, "No tracks yet: the court is found where the players stand")
-    return court_json(court_prefill(stem, []))
+    return court_json(court_prefill(stem, cut_frame_source(_video(name)), []))
 
 
 @router.get("/positions/{name}")

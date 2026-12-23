@@ -18,14 +18,14 @@ THETA = look_at((-4.0, -5.0, 2.4))
 def _tracked(tmp_path, monkeypatch, thetas, stem="v"):
     monkeypatch.setattr(store, "TRACKS_DIR", tmp_path)
     frames, records = video(thetas)
-    write_jsonl(store.tracks_path(stem), {"video": stem, "frame_size": list(SIZE)}, records)
+    write_jsonl(store.tracks_path(stem), {"video": stem, "frame_size": list(SIZE), "fps": 30.0}, records)
     store.save_court_frames(stem, frames)
     return stem
 
 
 def test_prefill_main_segment_guides_and_points(tmp_path, monkeypatch):
     stem = _tracked(tmp_path, monkeypatch, [THETA] * 8)
-    court = cp.court_prefill(stem, [])
+    court = cp.court_prefill(stem, "no-video.mp4", [])
     auto = cp.court_json(court)
     assert auto["frame_size"] == [1920, 1080] and auto["main"] == 0 and auto["spans"] == [{"start": 0.0, "position": 0}]
     pos = auto["positions"][0]
@@ -48,7 +48,19 @@ def test_main_position_asked_gives_lines_only():
 def test_prefill_without_kept_frames_is_none(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "TRACKS_DIR", tmp_path)
     write_jsonl(store.tracks_path("old"), {"video": "old", "frame_size": list(SIZE)}, [])
-    assert cp.court_prefill("old", []) is None
+    assert cp.court_prefill("old", "no-video.mp4", []) is None
+
+
+def test_frames_at_reads_the_video_at_the_times_asked(tmp_path):
+    import cv2
+    import numpy as np
+    path = tmp_path / "v.mp4"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 30, (64, 48))
+    for i in range(90):
+        writer.write(np.full((48, 64, 3), i, np.uint8))
+    writer.release()
+    got = cp.frames_at(str(path), 30.0)([1.0, 2.5, 10.0])     # 10 s lies past the end
+    assert [(f, t) for f, t, _ in got] == [(30, 1.0), (75, 2.5)] and got[0][2].shape == (48, 64, 3)
 
 
 def _gives(value):
@@ -84,7 +96,7 @@ def test_identify_survives_court_hang(caplog):
 
 def test_court_job_writes_evidence(tmp_path, monkeypatch):
     stem = _tracked(tmp_path, monkeypatch, [THETA] * 8)
-    auto = cp.court_job(stem, [], str(tmp_path / "ev"))
+    auto = cp.court_job(stem, "no-video.mp4", [], str(tmp_path / "ev"))
     assert auto["positions"][0]["decision"] == "accept"
     assert sorted(p.name for p in (tmp_path / "ev").iterdir()) == ["0.jpg", "0.json"]
     assert 0 < evidence.load(tmp_path / "ev", 0).top < 1080

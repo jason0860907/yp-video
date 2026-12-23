@@ -16,6 +16,11 @@ THETA = look_at((-4.0, -5.0, 2.4))
 PANNED = look_at((-4.0, -5.0, 2.4), target=(11.0, 4.5, 0.0))
 
 
+def NO_MORE(times):
+    """A video that gives no frames beyond those sampled."""
+    return []
+
+
 def _truth_points(theta, size):
     return paint.landmarks(paint.oriented(pinhole.hom_of(theta, size), size)[0], size)
 
@@ -60,7 +65,7 @@ def test_reason_codes():
 
 def test_scene_accepts_true_court():
     frames, records = video([THETA] * 8)
-    court = autocal.calibrate(frames, records, None, SIZE, [])
+    court = autocal.calibrate(frames, records, None, SIZE, [], NO_MORE)
     assert len(court.positions) == 1 and court.spans == [{"start": 0.0, "position": 0}] and court.main == 0
     pos = court.positions[0]
     assert pos.decision == "accept" and pos.reason_code is None and pos.rival is None
@@ -73,7 +78,7 @@ def test_portrait_frames_keep_aspect():
     theta = look_at((-9.0, -8.0, 3.0), focal_h=0.55, size=size)
     assert autocal.scaled(np.zeros((1920, 1080, 3), np.uint8)).shape[:2] == (1080, 607)
     frames, records = video([theta] * 8, size=size)
-    court = autocal.calibrate(frames, records, None, size, [])
+    court = autocal.calibrate(frames, records, None, size, [], NO_MORE)
     pos = court.positions[0]
     assert court.frame_size == size and pos.decision == "accept"
     assert apart(pinhole.hom_of(look_at((-9.0, -8.0, 3.0), focal_h=0.55, size=(607, 1080)), (607, 1080)),
@@ -84,7 +89,7 @@ def test_portrait_frames_keep_aspect():
 def test_moving_camera_hands_to_people():
     thetas = [look_at((-4.0, -5.0, 2.4), target=(5.0 + 1.5 * i, 4.5, 0.0)) for i in range(10)]
     frames, records = video(thetas, wall_texture=True)
-    court = autocal.calibrate(frames, records, None, SIZE, [])
+    court = autocal.calibrate(frames, records, None, SIZE, [], NO_MORE)
     assert len(court.positions) == 1 and court.spans == [{"start": 0.0, "position": 0}]
     pos = court.positions[0]
     assert pos.decision == "ask" and pos.reason_code == "moving" and pos.points == {}
@@ -92,13 +97,27 @@ def test_moving_camera_hands_to_people():
 
 def test_return_position_owns_two_spans():
     frames, records = video([THETA] * 6 + [PANNED] * 6 + [THETA] * 6, wall_texture=True)
-    court = autocal.calibrate(frames, records, None, SIZE, [])
+    court = autocal.calibrate(frames, records, None, SIZE, [], NO_MORE)
     assert len(court.positions) == 2
     assert [s["position"] for s in court.spans] == [0, 1, 0] and [s["start"] for s in court.spans] == [0.0, 5.5, 11.5]
     assert court.main == 0
     for pos, theta in zip(court.positions, (THETA, PANNED)):
         assert pos.decision == "accept"
         _close(pos, theta, SIZE)
+
+
+def test_a_brief_position_the_camera_holds_is_its_own():
+    # tracking samples ~25 s apart: a view held over two samples only is looked at again around them
+    frames, records = video([THETA] * 6 + [PANNED] * 2 + [THETA] * 6, wall_texture=True)
+    for r in records:
+        r["frames"] = [f * 25 for f in r["frames"]]
+    frames = [(f * 25, t * 25, im) for f, t, im in frames]
+    held = render(PANNED, wall_texture=True)[0]
+    court = autocal.calibrate(frames, records, None, SIZE, [], lambda times: [(round(t * 30), t, held) for t in times])
+    assert len(court.positions) == 2 and [s["position"] for s in court.spans] == [0, 1, 0]
+    assert court.positions[0].share == pytest.approx(12 / 14) and court.positions[1].share == pytest.approx(2 / 14)
+    assert court.positions[1].decision == "accept"
+    _close(court.positions[1], PANNED, SIZE)
 
 
 def test_ambiguous_has_points_and_rival():

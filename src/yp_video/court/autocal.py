@@ -1,6 +1,6 @@
 """Auto-calibrating every camera position of a video.
 
-The frames sampled over the video are split into camera positions (moves.positions). Each
+The frames sampled over the video are split into camera positions (moves.settle). Each
 position is calibrated on its own (first pass: every hypothesis, refined against floor paint,
 net tapes and posts, ranked and judged), then again with the video's other positions carried
 over and voting, and with courts already settled in the same folder as extra starts (second
@@ -287,20 +287,25 @@ def _first(args):
     return calibrate_position(*args)
 
 
-def calibrate(frames, records, masks, frame_size, seeds: list[Seed]) -> AutoCourt:
+def calibrate(frames, records, masks, frame_size, seeds: list[Seed], more) -> AutoCourt:
     """Every camera position of a video. ``frames``: [(frame number, time s, image BGR)] sampled over
     the video; ``records``/``masks``: its tracklets and their silhouettes (tracklets.store);
-    ``frame_size``: the video's (width, height); ``seeds``: courts settled in the same folder."""
+    ``frame_size``: the video's (width, height); ``seeds``: courts settled in the same folder;
+    ``more(times)``: the video's frames at those times, as ``frames`` (moves.settle). A position's
+    share counts the sampled frames only."""
+    sampled = {f for f, _, _ in frames}
+    frames, labels, kept, homes = moves.settle([(f, t, scaled(im)) for f, t, im in frames],
+                                               lambda times: [(f, t, scaled(im)) for f, t, im in more(times)])
     numbers = [f for f, _, _ in frames]
     times = [t for _, t, _ in frames]
-    images = [scaled(im) for _, _, im in frames]
+    images = [im for _, _, im in frames]
     size = images[0].shape[1::-1]
-    labels, kept = moves.positions(images)
+    base = np.array([f in sampled for f in numbers])
     if not kept:
         moving = CameraPosition("ask", "the camera never stays still", "moving", [], {}, None, [], [], 1.0)
         return AutoCourt(tuple(frame_size), [moving], [{"start": 0.0, "position": 0}], 0)
-    spans = moves.spans(labels, kept, times)
-    starts = np.array([s for s, _ in moves.spans(labels, kept, numbers)])
+    spans = moves.spans(homes, kept, times)
+    starts = np.array([s for s, _ in moves.spans(homes, kept, numbers)])
     owner = [p for _, p in spans]
     w, h = frame_size
     fr = np.concatenate([np.asarray(r["frames"]) for r in records]) if records else np.empty(0, int)
@@ -318,7 +323,7 @@ def calibrate(frames, records, masks, frame_size, seeds: list[Seed]) -> AutoCour
         own = at(fr) == p
         b, s = boxes[own], scores[own]
         top = (paint.floor_top(b, s) if (s > paint.FEET_SCORE).any() else 0.3) * size[1]
-        inputs.append((bg, top, b, s, feet[at(feet_fr) == p], len(idx) / len(images)))
+        inputs.append((bg, top, b, s, feet[at(feet_fr) == p], base[idx].sum() / base.sum()))
     args = [(bg, top, b, s, f) for bg, top, b, s, f, _ in inputs]
     if len(args) == 1:
         firsts = [calibrate_position(*args[0])]
