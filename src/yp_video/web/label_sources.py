@@ -9,7 +9,7 @@ carries both directories explicitly.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -61,13 +61,12 @@ class LabelSource(Protocol):
     ) -> PreparedLabels: ...
 
 
-def in_view(items: list[tuple[Path, Path]], camera_view: str) -> list[tuple[Path, Path]]:
-    """The ``(label, video)`` pairs whose cut is of ``camera_view`` ("all"
-    keeps every one) — decided before any frame cache is built, so a
-    sideline run never extracts, or needs the source of, a broadcast cut."""
-    if camera_view == "all":
-        return items
-    return [(label, video) for label, video in items if cut_kind_of(video) == camera_view]
+def in_view(items: list[tuple[Path, Path]], kinds: Sequence[str]) -> list[tuple[Path, Path]]:
+    """The ``(label, video)`` pairs whose cut is of one of ``kinds`` —
+    decided before any frame cache is built, so a run never extracts, or
+    needs the source of, a cut it does not train on. The one view filter:
+    the label snapshot handed to yp-spot already holds only these videos."""
+    return [(label, video) for label, video in items if cut_kind_of(video) in kinds]
 
 
 class RallySource:
@@ -77,7 +76,7 @@ class RallySource:
         self, req: FusionTrainRequest, recipe: Recipe, *, save_dir: Path, progress: Progress
     ) -> PreparedLabels:
         items, missing = rally_spot.select_training_items(resolve_cut, req.video_limit)
-        items = in_view(items, req.camera_view)
+        items = in_view(items, req.camera_views)
         if not items:
             raise RuntimeError("No rally annotations with a cut video (local or R2)")
         ensure_action_frame_caches(
@@ -106,7 +105,7 @@ class ActionSource:
     ) -> PreparedLabels:
         items = in_view(
             training.label_items(resolve_cut, include_predictions=req.include_predictions),
-            req.camera_view,
+            req.camera_views,
         )
         if not items:
             raise RuntimeError("No action labels selected for training")
@@ -124,7 +123,6 @@ class ActionSource:
             items=items,
             frame_dir=ACTION_FRAMES_DIR,
             save_dir=save_dir,
-            camera_view=req.camera_view,
             separate_ball_labels=req.separate_ball_labels,
         )
         label_dir = Path(summary["label_dir"])

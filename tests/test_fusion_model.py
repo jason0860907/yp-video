@@ -358,9 +358,9 @@ class BuildCommandTests(unittest.TestCase):
     def test_a_view_keeps_only_its_own_cuts_before_any_cache_is_built(self) -> None:
         side = (Path("a.jsonl"), CUT_KINDS["sideline"].local_dir / "a.mp4")
         broadcast = (Path("b.jsonl"), CUT_KINDS["broadcast"].local_dir / "b.mp4")
-        self.assertEqual(in_view([side, broadcast], "sideline"), [side])
-        self.assertEqual(in_view([side, broadcast], "broadcast"), [broadcast])
-        self.assertEqual(in_view([side, broadcast], "all"), [side, broadcast])
+        self.assertEqual(in_view([side, broadcast], ["sideline"]), [side])
+        self.assertEqual(in_view([side, broadcast], ["broadcast"]), [broadcast])
+        self.assertEqual(in_view([side, broadcast], ["sideline", "broadcast"]), [side, broadcast])
 
     def test_run_name_token_per_recipe(self) -> None:
         self.assertEqual(spot_training.recipe_token(RECIPES["rally_winner"]), "ral_win")

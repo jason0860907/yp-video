@@ -28,7 +28,7 @@
         }
       ],
       "default": null,
-      "description": "Run name; empty picks {date}_{view}_{recipe}_{model}.",
+      "description": "Run name; empty picks {date}_{views}_{recipe}_{model}.",
       "title": "Run Name"
     },
     "init_checkpoint": {
@@ -44,16 +44,30 @@
       "description": "Empty trains from scratch; a package carrying every head of this recipe fine-tunes from it (extra heads are skipped on load).",
       "title": "Init Checkpoint"
     },
-    "camera_view": {
-      "default": "all",
-      "description": "Train on all views together or restrict to one camera view.",
-      "enum": [
-        "all",
+    "camera_views": {
+      "default": [
         "broadcast",
-        "sideline"
+        "sideline",
+        "baseline",
+        "corner",
+        "high",
+        "center"
       ],
-      "title": "Camera View",
-      "type": "string"
+      "description": "Cut kinds to train on: only videos whose cut is of a checked kind train or validate.",
+      "items": {
+        "enum": [
+          "broadcast",
+          "sideline",
+          "baseline",
+          "corner",
+          "high",
+          "center"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Camera Views",
+      "type": "array"
     },
     "validation": {
       "default": "manual",

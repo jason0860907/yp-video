@@ -9,6 +9,7 @@ import { fieldCls } from '@/components/form/Field';
 import { SchemaForm } from '@/components/form/SchemaForm';
 import {
   SchemaCheckboxField,
+  SchemaMultiCheckField,
   SchemaNumberField,
   SchemaSearchSelectField,
   SchemaSelectField,
@@ -17,6 +18,7 @@ import {
 import { FieldShell } from '@/components/form/FieldLabel';
 import { useTrainPerformance } from '@/components/train/useTrainPerformance';
 import { VideoMultiSelectList } from '@/components/video/VideoMultiSelectList';
+import { CUT_KIND_OPTIONS } from '@/lib/cutKinds';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -97,12 +99,17 @@ export function FusionTrainPage() {
     setValidationVideos(new Set());
   };
 
+  const views: string[] = values.camera_views;
+  const allViews = views.length === CUT_KIND_OPTIONS.length;
+  const viewLabel = allViews ? 'all views' : views.join(' + ');
+  const inViews = (view: string) => views.includes(view);
+
   // Mirrors the server's spot_run_name default so the empty field previews
   // the actual run name.
   const now = new Date();
   const autoRunName = [
     `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`,
-    values.camera_view === 'all' ? 'all_view' : values.camera_view,
+    allViews ? 'all_view' : views.join('-'),
     recipeToken(tasks),
     values.feature_arch.replace(/_(tsm|gsm)$/, ''),
   ].join('_');
@@ -118,10 +125,10 @@ export function FusionTrainPage() {
   };
   const validationChoices: ValidationChoice[] = isRally
     ? (rallyAnnotations?.per_video ?? [])
-        .filter((video) => values.camera_view === 'all' || video.view === values.camera_view)
+        .filter((video) => inViews(video.view))
         .map((video) => ({ name: video.video, kind: video.view as CutKind, events: 0, is_val: video.is_val }))
     : (actionAnnotations?.per_video ?? [])
-        .filter((video) => values.camera_view === 'all' || video.view === values.camera_view)
+        .filter((video) => inViews(video.view))
         .map((video) => ({ ...video, name: video.video, kind: video.view as CutKind }));
   const eligibleVideos = validationChoices.length;
   const eligibleEvents = validationChoices.reduce((total, video) => total + video.events, 0);
@@ -132,7 +139,7 @@ export function FusionTrainPage() {
     !trainingRunning &&
     (!isManual || selectedValidation.length > 0);
 
-  const usableRally = Math.max(0, Number(rallyAnnotations?.with_video) || 0);
+  const usableRally = isRally ? eligibleVideos : 0;
   const rallyTrainingVideos = values.video_limit > 0 ? Math.min(values.video_limit, usableRally) : usableRally;
 
   useEffect(() => {
@@ -204,10 +211,11 @@ export function FusionTrainPage() {
                 placeholder={autoRunName}
                 className="col-span-2"
               />
-              <SchemaSelectField
-                name="camera_view"
-                label="Camera view"
-                optionLabels={{ all: 'All Views', broadcast: 'Broadcast', sideline: 'Sideline' }}
+              <SchemaMultiCheckField
+                name="camera_views"
+                label="Camera views"
+                optionLabels={Object.fromEntries(CUT_KIND_OPTIONS.map((o) => [o.kind, o.label]))}
+                className="col-span-3"
               />
               <SchemaSearchSelectField
                 name="init_checkpoint"
@@ -378,12 +386,12 @@ export function FusionTrainPage() {
             {(isRally
               ? [
                   ['Source', 'Rally annotations'],
-                  ['View', values.camera_view === 'all' ? 'all views' : values.camera_view],
+                  ['View', viewLabel],
                   ['Annotated', `${rallyAnnotations?.videos ?? 0} vid / ${(rallyAnnotations?.rallies ?? 0).toLocaleString()} rallies`],
                   ['Cuts', `${usableRally} vid (${rallyAnnotations?.missing_videos ?? 0} missing)`],
                 ]
               : [
-                  ['View', values.camera_view === 'all' ? 'all views' : values.camera_view],
+                  ['View', viewLabel],
                   ['Eligible', `${eligibleVideos} vid / ${eligibleEvents.toLocaleString()} events`],
                   ['Validation', isManual ? `${selectedValidation.length} vid` : values.validation],
                 ]

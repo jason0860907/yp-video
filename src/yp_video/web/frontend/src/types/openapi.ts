@@ -3269,11 +3269,8 @@ export interface components {
             run_name?: string | null;
             /** Init Checkpoint */
             init_checkpoint?: string | null;
-            /**
-             * Camera View
-             * @enum {string}
-             */
-            camera_view?: "all" | "broadcast" | "sideline";
+            /** Camera Views */
+            camera_views?: ("broadcast" | "sideline" | "baseline" | "corner" | "high" | "center")[];
             /**
              * Validation
              * @enum {string}
@@ -3388,7 +3385,7 @@ export interface components {
             recipe?: "rally" | "rally_winner" | "action" | "action_actor" | "action_rally_winner" | "action_rally_winner_actor";
             /**
              * Run Name
-             * @description Run name; empty picks {date}_{view}_{recipe}_{model}.
+             * @description Run name; empty picks {date}_{views}_{recipe}_{model}.
              */
             run_name?: string | null;
             /**
@@ -3397,12 +3394,18 @@ export interface components {
              */
             init_checkpoint?: string | null;
             /**
-             * Camera View
-             * @description Train on all views together or restrict to one camera view.
-             * @default all
-             * @enum {string}
+             * Camera Views
+             * @description Cut kinds to train on: only videos whose cut is of a checked kind train or validate.
+             * @default [
+             *       "broadcast",
+             *       "sideline",
+             *       "baseline",
+             *       "corner",
+             *       "high",
+             *       "center"
+             *     ]
              */
-            camera_view?: "all" | "broadcast" | "sideline";
+            camera_views?: ("broadcast" | "sideline" | "baseline" | "corner" | "high" | "center")[];
             /**
              * Validation
              * @description manual validates on validation_videos, the curated hold-out set; ratio holds out a seeded val_ratio of the videos; none validates on the training set (a final fit, no model selection).

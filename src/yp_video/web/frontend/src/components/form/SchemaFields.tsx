@@ -125,6 +125,42 @@ export function SchemaCheckboxField({ name, label, className }: CommonProps) {
   );
 }
 
+/** One checkbox per option of a list-of-Literal field; the value keeps the
+ *  schema's option order, and the last ticked box cannot be cleared. */
+export function SchemaMultiCheckField({
+  name,
+  label,
+  optionLabels,
+  className,
+}: CommonProps & { optionLabels?: Record<string, string> }) {
+  const { meta, value, set } = useSchemaField(name);
+  const opts = meta.options ?? [];
+  const picked = new Set(value as string[]);
+  const toggle = (option: string) => {
+    const next = new Set(picked);
+    if (next.has(option)) next.delete(option);
+    else next.add(option);
+    if (next.size > 0) set(opts.filter((o) => next.has(o)));
+  };
+  return (
+    <FieldShell label={label ?? meta.title} description={meta.description} className={className}>
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 py-1">
+        {opts.map((option) => (
+          <label key={option} className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              checked={picked.has(option)}
+              onChange={() => toggle(option)}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            {optionLabels?.[option] ?? option}
+          </label>
+        ))}
+      </div>
+    </FieldShell>
+  );
+}
+
 /** Searchable select over runtime options (checkpoints, datasets) for a
  *  nullable string field — '' in the widget is null in the form. */
 export function SchemaSearchSelectField({

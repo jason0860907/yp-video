@@ -35,3 +35,14 @@ def test_detector_contract_angles_are_the_camera_angles():
 
     assert tuple(a.value for a in CameraAngle) == config.CAMERA_ANGLES
 
+
+def test_camera_views_are_canonical_and_name_the_run():
+    from yp_video.action.spot_runs import spot_run_name
+    from yp_video.web.train_requests import FusionTrainRequest
+
+    req = FusionTrainRequest(camera_views=["center", "sideline", "center", "baseline"], validation="none")
+    assert req.camera_views == ["sideline", "baseline", "center"]
+    assert FusionTrainRequest(validation="none").camera_views == list(config.CUT_KIND_NAMES)
+    name = spot_run_name(views=req.camera_views, task="act", feature_arch="convnextt_tsm")
+    assert name.split("_", 1)[1] == "sideline-baseline-center_act_convnextt"
+    assert "_all_view_" in spot_run_name(views=config.CUT_KIND_NAMES, task="act", feature_arch="convnextt")

@@ -16,7 +16,7 @@ export interface FieldMeta {
   type: 'integer' | 'number' | 'string' | 'boolean' | 'array';
   title: string;
   description?: string;
-  /** Enum options, when the backend field is a Literal. */
+  /** Enum options, when the backend field is a Literal (or a list of one). */
   options?: string[];
   /** Fixed value (e.g. the discriminator `source`) — never rendered. */
   const?: unknown;
@@ -53,7 +53,7 @@ function parseProperty(prop: RawProperty, required: boolean): FieldMeta {
     type: core.type as FieldMeta['type'],
     title: (core.title as string | undefined) ?? '',
     description: core.description as string | undefined,
-    options: core.enum as string[] | undefined,
+    options: (core.enum ?? (core.items as RawProperty | undefined)?.enum) as string[] | undefined,
     const: core.const,
     default: core.default,
     min: core.minimum as number | undefined,

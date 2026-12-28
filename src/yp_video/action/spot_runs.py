@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
 from yp_video.action.prelabel import package_manifest
+from yp_video.config import CUT_KIND_NAMES
 from yp_video.contracts.action import (
     ACTION_CONTRACT_VERSION,
     SPOT_PACKAGE_TYPE,
@@ -31,19 +32,20 @@ log = logging.getLogger(__name__)
 
 # ── Run naming ────────────────────────────────────────────────────
 
-def spot_run_name(*, view: str, task: str, feature_arch: str) -> str:
+def spot_run_name(*, views: Sequence[str], task: str, feature_arch: str) -> str:
     """Canonical run name {date}_{view}_{task}_{model}.
 
     Mirrors yp-spot's ``RunName`` (its env is separate, so importing it is
     not an option): the model token is the backbone base with any temporal
-    suffix stripped, and the "all" view is spelled out as "all_view".
+    suffix stripped. The view token joins the trained cut kinds with "-",
+    or reads "all_view" when every kind trains.
     Tasks: ``act`` action spotting, ``ral`` rally, ``ral_win`` +winner,
     ``act_ral_win`` all three.
     """
     model = feature_arch
     for suffix in ("_tsm", "_gsm"):
         model = model.removesuffix(suffix)
-    view = "all_view" if view == "all" else view
+    view = "all_view" if set(views) == set(CUT_KIND_NAMES) else "-".join(views)
     return f"{datetime.now():%Y%m%d}_{view}_{task}_{model}"
 
 

@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from typing import Literal, TypedDict, get_args
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
+from yp_video.config import CUT_KIND_NAMES, CutKind
 from yp_video.contracts.action import RECIPE_FIELDS, RECIPES
 from yp_video.web.schemas import StrictModel
 
@@ -37,8 +38,6 @@ FeatureArch = Literal[
 #: Temporal heads yp_spot/model/e2e.py supports — the same five for every
 #: SPOT-based trainer (rally, action, fusion).
 TemporalArch = Literal["gru", "deeper_gru", "mingru", "mstcn", "asformer"]
-
-CameraView = Literal["all", "broadcast", "sideline"]
 
 #: "map" keeps the epoch with the best validation mAP; "loss" the lowest loss.
 Criterion = Literal["map", "loss"]
@@ -73,7 +72,7 @@ class FusionTrainRequest(StrictModel):
     )
     run_name: str | None = Field(
         default=None,
-        description="Run name; empty picks {date}_{view}_{recipe}_{model}.",
+        description="Run name; empty picks {date}_{views}_{recipe}_{model}.",
     )
     init_checkpoint: str | None = Field(
         default=None,
@@ -82,10 +81,18 @@ class FusionTrainRequest(StrictModel):
             "recipe fine-tunes from it (extra heads are skipped on load)."
         ),
     )
-    camera_view: CameraView = Field(
-        default="all",
-        description="Train on all views together or restrict to one camera view.",
+    camera_views: list[CutKind] = Field(
+        default=list(CUT_KIND_NAMES),
+        min_length=1,
+        description="Cut kinds to train on: only videos whose cut is of a checked kind train or validate.",
     )
+
+    @field_validator("camera_views")
+    @classmethod
+    def _canonical_views(cls, views: list[str]) -> list[str]:
+        """Registry order, each once — the run name and manifest spell a
+        choice one way however it was ticked."""
+        return [kind for kind in CUT_KIND_NAMES if kind in views]
     validation: Validation = Field(
         default="manual",
         description=(

@@ -37,16 +37,13 @@ def prepare_action_training_labels(
     items: list[tuple[Path, Path]],
     frame_dir: Path,
     save_dir: Path,
-    camera_view: str = "all",
     separate_ball_labels: bool = False,
 ) -> dict:
     """Write run-local label copies whose frame counts match the SPOT cache.
 
     ``items`` is the job's label snapshot (see ``action.training.label_items``)
     — the same list the frame-cache phase ran on, so every video here has a
-    cache. When ``camera_view`` restricts to a single view, only matching
-    videos are written, so the saved label snapshot equals what training
-    actually used.
+    cache, and only the videos the run trains on.
     """
     action = TASKS["action"]
     trained_as, untrained = training_label_policy(separate_ball_labels)
@@ -71,8 +68,6 @@ def prepare_action_training_labels(
 
         stem = str(meta.get("video") or path.stem.removesuffix("_actions"))
         view = cut_kind_of(video_path)
-        if camera_view != "all" and view != camera_view:
-            continue
 
         cache = inspect_action_frame_cache(video_path, cache_root=frame_dir)
         cache_frames = int(cache.get("frame_count") or 0)
@@ -143,7 +138,7 @@ def prepare_action_training_labels(
 
     if videos == 0:
         raise RuntimeError(
-            f"No '{camera_view}' action labels found in {ACTION_ANNOTATIONS_DIR}"
+            f"No action labels selected from {ACTION_ANNOTATIONS_DIR}"
         )
 
     return {

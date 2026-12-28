@@ -124,7 +124,7 @@ def recipe_token(recipe: Recipe) -> str:
 def resolve_run_name(req: FusionTrainRequest, recipe: Recipe) -> str:
     name = req.run_name or dedupe_run_name(
         spot_run_name(
-            view=req.camera_view, task=recipe_token(recipe), feature_arch=req.feature_arch
+            views=req.camera_views, task=recipe_token(recipe), feature_arch=req.feature_arch
         ),
         SPOT_DIR / "exp",
     )
@@ -229,8 +229,6 @@ def build_command(
             cmd.extend([option.flag, arg])
     if audio_dir is not None:
         cmd.extend(["--audio_dir", str(audio_dir)])
-    if req.camera_view != "all":
-        cmd.extend(["--camera_view", req.camera_view])
     if init_checkpoint is not None:
         cmd.extend(["--init_checkpoint", str(init_checkpoint)])
     if req.epoch_num_frames is not None:
@@ -308,7 +306,7 @@ def _export_package(
             "validation": req.validation,
             "dataset": prepared.dataset,
             "frame_dir": str(prepared.frame_dir),
-            "camera_view": req.camera_view,
+            "camera_views": req.camera_views,
             "init_checkpoint": req.init_checkpoint or "",
             "label_summary": prepared.summary,
         },
@@ -351,7 +349,7 @@ async def start_training_job(req: FusionTrainRequest) -> dict:
             "feature_arch": req.feature_arch,
             "criterion": req.criterion,
             "validation": req.validation,
-            "camera_view": req.camera_view,
+            "camera_views": req.camera_views,
         },
         name=f"Fusion Train · {recipe.name} ({name})",
     )
