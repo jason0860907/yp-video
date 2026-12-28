@@ -50,6 +50,10 @@ NET_TOP_SLACK_M = 0.3
 #: How far inside its end line a server's feet may still be placed: a jump
 #: serve is struck in the air past the line, and far feet project long.
 SERVE_INSIDE_M = 2.0
+#: The same for the end line far from the camera, when saying that an actor
+#: is not the server: a few pixels are metres there, and right and wrong
+#: actors look alike until one stands at the net.
+FAR_SERVE_INSIDE_M = 7.0
 #: A camera nearer an end line than this looks along it: where a ray
 #: crosses that line says nothing about depth.
 MIN_LINE_OFFSET_M = 1.0
@@ -132,6 +136,9 @@ class PositionedEvent(TypedDict):
     #: (the camera stands in the net's plane) or off the net (a net contact
     #: whose ray misses the net).
     reason: str | None
+    #: Set on a serve whose actor stands too far into the court to have
+    #: served it (`_not_server`): the touch is nobody's.
+    not_server: NotRequired[bool]
 
 
 #: One ballistic flight between touches, sampled evenly in time. ``from`` is
@@ -230,17 +237,42 @@ def _on_net(
     return point[:2], point, None
 
 
+def _inside(end: float, court_xy: np.ndarray) -> float:
+    """How far into the court from the end line at x = `end`, metres;
+    negative behind it."""
+    return float(court_xy[0]) if end == 0 else end - float(court_xy[0])
+
+
 def _serve_end(placed: list[dict], k: int) -> float | None:
     """The end line (court x) the serve at placed[k] was struck from: the
-    far end from the next touch of its rally that was placed — the receive,
-    on the other side of the net. None when no later touch tells."""
+    one its actor stands at (SERVE_INSIDE_M), else the far end from the next
+    touch of its rally that was placed — the receive, on the other side of
+    the net, though one close to the net can project across it. A net
+    contact is on neither side. None when nothing tells."""
     serve = placed[k]
+    if serve["court_xy"] is not None:
+        for end in (0.0, geometry.COURT_LENGTH):
+            if _inside(end, serve["court_xy"]) <= SERVE_INSIDE_M:
+                return end
     for e in placed[k + 1:]:
         if e["rally_id"] != serve["rally_id"]:
             return None
-        if e["court_xy"] is not None and e["label"] != SERVE_LABEL:
+        if e["court_xy"] is not None and e["label"] not in (SERVE_LABEL, NET_LABEL):
             return geometry.COURT_LENGTH if e["court_xy"][0] < geometry.COURT_LENGTH / 2 else 0.0
     return None
+
+
+def _not_server(cam: camera.Camera | None, floor: np.ndarray | None) -> bool:
+    """Whether a serve's actor cannot have served it: seen by a camera
+    behind an end line, they stand too far in from both lines
+    (SERVE_INSIDE_M from the camera's own, FAR_SERVE_INSIDE_M from the
+    other) — someone the ball passed in front of, the server behind them or
+    out of the shot. `floor` is where their feet project, off the court
+    too."""
+    if cam is None or floor is None or 0 <= cam.center[0] <= geometry.COURT_LENGTH:
+        return False
+    end = 0.0 if cam.center[0] < 0 else geometry.COURT_LENGTH
+    return SERVE_INSIDE_M < _inside(end, floor) < geometry.COURT_LENGTH - FAR_SERVE_INSIDE_M
 
 
 def _place_serve(cam: camera.Camera | None, e: dict, end: float | None) -> dict:
@@ -537,7 +569,7 @@ def compute(
     placed = []
     for event in sorted(events, key=lambda e: e["time"]):
         ball = event.get("ball")
-        foot = None
+        foot = floor = None
         if event["label"] in END_LABELS:
             # On the floor, so the floor homography places it on its own.
             court_xy = geometry.project(to_court, np.array([ball]))[0] if ball else None
@@ -553,17 +585,18 @@ def compute(
                 court_xy, reason = None, found
             else:
                 foot = (float(found[0]), float(found[1]))
-                court_xy = geometry.project(to_court, np.array([foot]))[0]
+                court_xy = floor = geometry.project(to_court, np.array([foot]))[0]
                 reason = None if _in_play_area(court_xy) else "off court"
                 if reason:
                     court_xy = None
             # The actor's feet anchor the ball's depth along its image ray.
             ball_3d = _lift(cam, ball, court_xy) if court_xy is not None else None
-        placed.append({**event, "foot": foot, "court_xy": court_xy, "ball_3d": ball_3d, "reason": reason})
+        placed.append({**event, "foot": foot, "court_xy": court_xy, "ball_3d": ball_3d, "reason": reason, "floor": floor})
 
-    # The serving end is read off the receive, so serves go second.
+    # The serving end can be read off the receive, so serves go second.
     placed = [
-        _place_serve(cam, e, _serve_end(placed, k)) if e["label"] == SERVE_LABEL else e
+        {**_place_serve(cam, e, _serve_end(placed, k)), "not_server": _not_server(cam, e["floor"])}
+        if e["label"] == SERVE_LABEL else e
         for k, e in enumerate(placed)
     ]
 
@@ -593,6 +626,7 @@ def compute(
             "in_court": xy is not None and bool(0 <= xy[0] <= length and 0 <= xy[1] <= width),
             "ball_3d": [round(float(v), 2) for v in e["ball_3d"]] if e["ball_3d"] is not None else None,
             "reason": e["reason"],
+            **({"not_server": True} if e.get("not_server") else {}),
         }
 
     # First: fitting the arcs refines the touches' ball_3d.

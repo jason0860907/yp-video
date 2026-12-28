@@ -4053,6 +4053,8 @@ export interface components {
             ] | null;
             /** Reason */
             reason: string | null;
+            /** Not Server */
+            not_server?: boolean;
         };
         /** Presence */
         Presence: {

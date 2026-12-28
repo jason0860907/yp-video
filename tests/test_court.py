@@ -1,5 +1,6 @@
 """Court calibration: the fit recovers a known camera, and the store and
 router round-trip marks without keeping a derived matrix."""
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -483,6 +484,72 @@ def test_a_serve_is_placed_behind_the_end_line_its_receive_faces():
     events[2] = {**events[2], "ball": None}
     by_id = {e["id"]: e for e in positions.compute(calibration, events, feet, None)["events"]}
     assert by_id["s2"]["court_xy"] is None and by_id["s2"]["reason"] == "not the server"
+
+
+def test_a_serve_from_the_line_its_server_stands_at_whatever_followed():
+    see = _pinhole()
+    calibration = _calibration(see)
+    # The server stands behind x = 0; the receive projects just this side of
+    # the net, which would name the other end.
+    events = [
+        {"id": "s1", "frame": 30, "time": 1.0, "label": "serve", "ball": None, "rally_id": 1},
+        {"id": "r1", "frame": 60, "time": 2.0, "label": "receive", "ball": None, "rally_id": 1},
+    ]
+    feet = {"s1": see((-0.5, 3.0, 0.0)), "r1": see((7.7, 4.0, 0.0))}
+    serve = positions.compute(calibration, events, feet, None)["events"][0]
+    assert serve["court_xy"] == pytest.approx([-0.5, 3.0], abs=0.01)
+
+
+def test_a_net_contact_does_not_name_the_serving_end():
+    placed = [
+        {"rally_id": 1, "label": "serve", "court_xy": None},
+        {"rally_id": 1, "label": "net", "court_xy": np.array([9.0, 4.0])},
+        {"rally_id": 1, "label": "receive", "court_xy": np.array([4.0, 4.0])},
+    ]
+    assert positions._serve_end(placed, 0) == geometry.COURT_LENGTH
+    assert positions._serve_end(placed[:2], 0) is None
+
+
+@pytest.mark.parametrize("cam_x, x, flagged", [
+    (-4.0, 4.8, True),    # well inside the end line the camera stands behind
+    (-4.0, 1.5, False),   # a jump server lands inside it
+    (-4.0, -1.0, False),  # behind it
+    (-4.0, 13.2, False),  # inside the far line: too few pixels a metre to say
+    (-4.0, 10.5, True),   # just past the net: metres from either line
+    (22.0, 13.2, True),   # the same from behind the other end
+    (22.0, 16.9, False),
+    (22.0, 8.8, True),
+    (22.0, 4.8, False),
+    (9.0, 4.8, False),    # a camera on the sideline has no near end
+])
+def test_not_the_server_is_told_of_the_near_half_and_the_net(cam_x, x, flagged):
+    cam = SimpleNamespace(center=(cam_x, 4.5, 3.0))
+    assert positions._not_server(cam, np.array([x, 4.0])) is flagged
+
+
+def test_an_actor_who_cannot_be_the_server_is_marked_and_the_serve_still_placed():
+    see = _pinhole()
+    calibration = _calibration(see)
+    events = [
+        {"id": "s1", "frame": 30, "time": 1.0, "label": "serve", "ball": see((0.0, 6.0, 2.6)), "rally_id": 1},
+        {"id": "r1", "frame": 60, "time": 2.0, "label": "receive", "ball": None, "rally_id": 1},
+    ]
+    feet = {"s1": see((5.0, 5.0, 0.0)), "r1": see((14.0, 4.0, 0.0))}
+    with patch.object(positions, "_not_server", lambda cam, xy: True):
+        serve, receive = positions.compute(calibration, events, feet, None)["events"]
+    assert serve["not_server"] is True and serve["court_xy"] == pytest.approx([0.0, 6.0], abs=0.01)
+    assert "not_server" not in receive
+    assert "not_server" not in positions.compute(calibration, events, feet, None)["events"][0]
+    assert not positions._not_server(None, np.array([5.0, 5.0])) and not positions._not_server(SimpleNamespace(center=(-4, 4, 3)), None)
+
+
+def test_an_actor_standing_off_the_court_is_still_told_not_to_be_the_server():
+    see = _pinhole(center=(-6.0, 4.5, 3.0), target=(9.0, 4.5, 1.0))
+    calibration = _calibration(see)
+    events = [{"id": "s1", "frame": 30, "time": 1.0, "label": "serve", "ball": None, "rally_id": 1}]
+    # Level with the attack line, on the next court over.
+    serve, = positions.compute(calibration, events, {"s1": see((6.0, 13.5, 0.0))}, None)["events"]
+    assert serve["reason"] == "off court" and serve["not_server"] is True
 
 
 def test_ball_is_detected_up_to_each_next_touch_or_two_seconds_on():
