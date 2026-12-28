@@ -125,13 +125,13 @@ class SelectTrainingItemsTest(unittest.TestCase):
 
     def test_r2_only_cut_trains_and_unresolved_is_reported(self):
         from yp_video.action import rally as rally_mod
-        from yp_video.config import CUTS_BROADCAST_DIR, cut_kind_of
+        from yp_video.config import CUT_KINDS, cut_kind_of
 
         with tempfile.TemporaryDirectory() as tmp:
             ann_dir = Path(tmp)
             for stem in ("remote", "nowhere"):
                 (ann_dir / f"{stem}_annotations.jsonl").write_text("{}\n")
-            resolve = {"remote.mp4": CUTS_BROADCAST_DIR / "remote.mp4"}.get
+            resolve = {"remote.mp4": CUT_KINDS["broadcast"].local_dir / "remote.mp4"}.get
             with patch.object(rally_mod, "RALLY_ANNOTATIONS_DIR", ann_dir):
                 items, missing = rally_mod.select_training_items(resolve)
         self.assertEqual([v.stem for _a, v in items], ["remote"])

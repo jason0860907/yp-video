@@ -1,4 +1,4 @@
-/** 加入訓練資料: copy this match into a cuts-user-<angle> cut with the App's
+/** 加入訓練資料: copy this match into its angle's cuts-<angle> kind with the App's
  *  corrected analysis as pre-labels (web/app_review/training.py). A match
  *  already in training says so and under which angle, and offers its dense
  *  2XLarge pass — started by hand, the boxes Association Label picks from. */
@@ -33,7 +33,7 @@ export function SendToTraining({ user, match }: { user: string; match: LibraryMa
     refetchInterval: (q) => (Object.values(q.state.data ?? {}).some((c) => c.dense === 'queued') ? 10_000 : false),
   });
   const cut = sent.data?.[match.id];
-  const sentAngle = ANGLES.find((a) => `user-${a.key}` === cut?.kind);
+  const sentAngle = ANGLES.find((a) => a.key === cut?.kind);
   const own = ANGLES.find((a) => a.key === match.angle)?.key;
   const [picked, setAngle] = useState<Angle>();
   const angle = picked ?? sentAngle?.key ?? own ?? 'corner';

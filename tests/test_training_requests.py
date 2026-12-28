@@ -26,7 +26,7 @@ def test_done_and_failed_are_reported(monkeypatch):
         assert (user, angle) == ("u1", "high")
         if match == "m2":
             raise ValueError("This match has no analysis result yet")
-        return {"video": "m1.mp4", "kind": "user-high", "status": "added", "rallies": 1, "events": 2}
+        return {"video": "m1.mp4", "kind": "high", "status": "added", "rallies": 1, "events": 2}
 
     posted = setup(monkeypatch, [request("r1", "m1"), request("r2", "m2")], add)
     assert training_requests.process_pending() == 2

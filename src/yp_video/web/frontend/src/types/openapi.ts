@@ -147,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Send To Training
-         * @description Copy the match into a ``cuts-user-<angle>`` cut with the App's
+         * @description Copy the match into its angle's ``cuts-<angle>`` cut kind with the App's
          *     corrected analysis as pre-labels (web/app_review/training.py).
          */
         post: operations["send_to_training_api_app_review_users__user__matches__match__training_post"];
@@ -2050,7 +2050,7 @@ export interface components {
             /** Frames */
             frames: number;
             /** View */
-            view: ("broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center") | "unknown";
+            view: ("broadcast" | "sideline" | "baseline" | "corner" | "high" | "center") | "unknown";
             /** Is Val */
             is_val: boolean;
         };
@@ -2131,7 +2131,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Rally Sources */
             rally_sources: string[];
             /** Has Action Annotation */
@@ -2313,7 +2313,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Event Count */
             event_count: number;
             /** Reviewed */
@@ -3128,7 +3128,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Event Count */
             event_count: number;
             /** Has Records */
@@ -3692,7 +3692,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Has Rally Spot */
             has_rally_spot: boolean;
             /** Has Action Pre */
@@ -4208,7 +4208,7 @@ export interface components {
              * View
              * @enum {string}
              */
-            view: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            view: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Is Val */
             is_val: boolean;
         };
@@ -4264,7 +4264,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Done */
             done: boolean;
             /**
@@ -4757,7 +4757,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "broadcast" | "sideline" | "user-baseline" | "user-corner" | "user-high" | "user-center";
+            kind: "broadcast" | "sideline" | "baseline" | "corner" | "high" | "center";
             /** Event Count */
             event_count: number;
             /** Embedded Models */

@@ -5,8 +5,8 @@ import type { CutKind } from '@/types/api';
 export const CUT_KIND_OPTIONS: { kind: CutKind; label: string; badge: string }[] = [
   { kind: 'broadcast', label: 'Broadcast', badge: 'cast' },
   { kind: 'sideline', label: 'Sideline', badge: 'side' },
-  { kind: 'user-baseline', label: 'User · Baseline', badge: 'user·底線' },
-  { kind: 'user-corner', label: 'User · Corner', badge: 'user·角落' },
-  { kind: 'user-high', label: 'User · High', badge: 'user·高處' },
-  { kind: 'user-center', label: 'User · Center', badge: 'user·中線' },
+  { kind: 'baseline', label: 'Baseline', badge: '底線' },
+  { kind: 'corner', label: 'Corner', badge: '角落' },
+  { kind: 'high', label: 'High', badge: '高處' },
+  { kind: 'center', label: 'Center', badge: '中線' },
 ];

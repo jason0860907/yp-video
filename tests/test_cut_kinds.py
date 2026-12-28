@@ -1,14 +1,10 @@
 from yp_video import config
 
 
-def test_user_kinds_registered():
-    assert config.USER_CUT_KINDS == {
-        "baseline": "user-baseline",
-        "corner": "user-corner",
-        "high": "user-high",
-        "center": "user-center",
-    }
-    for kind in config.USER_CUT_KINDS.values():
+def test_every_kind_registered():
+    assert config.CUT_KIND_NAMES == ("broadcast", "sideline", *config.CAMERA_ANGLES)
+    assert tuple(config.CUT_KINDS) == config.CUT_KIND_NAMES
+    for kind in config.CUT_KIND_NAMES:
         info = config.CUT_KINDS[kind]
         assert info.r2_category == f"cuts-{kind}"
         assert info.local_dir == config.VIDEOS_DIR / f"cuts-{kind}"
@@ -17,7 +13,7 @@ def test_user_kinds_registered():
         assert config.cut_kind_of(info.local_dir / "x.mp4") == kind
 
 
-def test_annotation_stats_counts_user_kinds(tmp_path, monkeypatch):
+def test_annotation_stats_counts_angle_kinds(tmp_path, monkeypatch):
     from yp_video.action import training
 
     labels = tmp_path / "labels"
@@ -28,13 +24,14 @@ def test_annotation_stats_counts_user_kinds(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(training, "ACTION_ANNOTATIONS_DIR", labels)
     monkeypatch.setattr(training, "read_val_set_file", lambda: [])
-    video = config.CUT_KINDS["user-corner"].local_dir / "m1.mp4"
+    video = config.CUT_KINDS["corner"].local_dir / "m1.mp4"
     stats = training.annotation_stats(lambda name: video)
     assert set(stats["by_view"]) == set(config.CUT_KINDS)
-    assert stats["by_view"]["user-corner"]["videos"] == 1
+    assert stats["by_view"]["corner"]["videos"] == 1
 
 
-def test_detector_contract_angles_are_the_user_angles():
+def test_detector_contract_angles_are_the_camera_angles():
     from yp_video.contracts.detector import CameraAngle
 
-    assert tuple(a.value for a in CameraAngle) == config.USER_ANGLES
+    assert tuple(a.value for a in CameraAngle) == config.CAMERA_ANGLES
+

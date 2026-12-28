@@ -31,7 +31,7 @@
       "type": "object"
     },
     "CameraAngle": {
-      "description": "The App's upload angles (D1 matches.angle, config.USER_ANGLES).",
+      "description": "The App's upload angles (D1 matches.angle, config.CAMERA_ANGLES).",
       "enum": [
         "baseline",
         "corner",

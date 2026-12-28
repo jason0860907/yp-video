@@ -210,7 +210,7 @@ class TrainingRequest(StrictModel):
 
 @router.post("/users/{user}/matches/{match}/training")
 async def send_to_training(user: str, match: str, req: TrainingRequest) -> training.TrainingOutcome:
-    """Copy the match into a ``cuts-user-<angle>`` cut with the App's
+    """Copy the match into its angle's ``cuts-<angle>`` cut kind with the App's
     corrected analysis as pre-labels (web/app_review/training.py)."""
     return await asyncio.to_thread(checked, training.add_to_training, user, match, req.angle)
 

@@ -1,4 +1,5 @@
-"""Send a user's App match into training as a ``cuts-user-<angle>`` cut.
+"""Send a user's App match into training as a cut of its camera angle's kind
+(``cuts-<angle>``, next to the cuts collected at that angle).
 
 The source video is copied from the customer bucket into the pipeline bucket
 under its match id, and what the App shows the user — the latest analysis
@@ -14,7 +15,8 @@ The cut is named after the match's App title (``/`` -> ``⧸``, as yt-dlp
 names the other cuts), with ``-<match id prefix>`` when another video or label
 already uses that name. The video carries its match id as R2 metadata
 (``match-id``): that, not the name, finds a match's cut again, so retitling
-the match in the App never renames training data.
+the match in the App never renames training data — and it is what marks a
+cut as a user's, since the kind only names the angle.
 
 A second send never rewrites a label: the video already in place answers
 ``exists``, and one under another angle is moved under the same name, its
@@ -30,7 +32,7 @@ from yp_video.config import (
     CUT_KINDS,
     RALLY_ANNOTATIONS_DIR,
     RALLY_SPOT_PRE_ANNOTATIONS_DIR,
-    USER_CUT_KINDS,
+    CAMERA_ANGLES,
 )
 from yp_video.core.ffmpeg import probe_video_metadata
 from yp_video.core.frames import video_geometry
@@ -44,7 +46,7 @@ from .models import IDENTIFICATION_VERSIONS, Bundle, Event, Rally
 from .projection import clip_key, ends_rally
 
 Angle = Literal["baseline", "corner", "high", "center"]
-assert set(get_args(Angle)) == set(USER_CUT_KINDS)
+assert get_args(Angle) == CAMERA_ANGLES
 
 
 class TrainingOutcome(TypedDict):
@@ -99,15 +101,16 @@ def _user_cut_key(kind_name: str, video: str) -> str:
     return f"{CUT_KINDS[kind_name].r2_category}/{video}"
 
 
-#: User cut key -> its ``match-id`` metadata. A key's object is only ever
-#: written by a send for that match, so an entry never goes stale.
+#: Angle cut key -> its ``match-id`` metadata (None for a cut no send wrote).
+#: A key's object is only ever written by a send for that match, or by
+#: nobody here, so an entry never goes stale.
 _match_ids: dict[str, str | None] = {}
 
 
 def _sent_cuts() -> dict[str, tuple[str, str]]:
     """Match id -> ``(kind, video)`` of every user cut that names its match."""
     out = {}
-    for kind_name in USER_CUT_KINDS.values():
+    for kind_name in CAMERA_ANGLES:
         prefix = f"{CUT_KINDS[kind_name].r2_category}/"
         for obj in r2_client.list_objects_cached(prefix):
             key = obj["key"]
@@ -154,9 +157,9 @@ def add_to_training(user: str, match: str, angle: Angle | None) -> TrainingOutco
     if any(source_key.startswith(f"{info.r2_category}/") for info in CUT_KINDS.values()):
         raise ValueError("This match plays a published cut — it is already training data")
     chosen = angle or row.get("angle")
-    if chosen not in USER_CUT_KINDS:
+    if chosen not in CAMERA_ANGLES:
         raise ValueError(f"Unknown camera angle {chosen!r}")
-    kind_name = USER_CUT_KINDS[chosen]
+    kind_name = chosen
     metadata = {"match-id": match}
 
     status: Literal["added", "exists", "moved"] | None = None

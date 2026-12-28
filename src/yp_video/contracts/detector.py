@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class CameraAngle(str, Enum):
-    """The App's upload angles (D1 matches.angle, config.USER_ANGLES)."""
+    """The App's upload angles (D1 matches.angle, config.CAMERA_ANGLES)."""
 
     baseline = "baseline"
     corner = "corner"

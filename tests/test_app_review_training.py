@@ -184,10 +184,10 @@ NAME = "霖度C⧸03"
 def test_add_copies_source_and_writes_prelabels(env):
     out = training.add_to_training("u1", "m1", None)
     assert out == {
-        "video": f"{NAME}.mp4", "kind": "user-corner", "status": "added", "rallies": 2, "events": 3, "actors": 2,
+        "video": f"{NAME}.mp4", "kind": "corner", "status": "added", "rallies": 2, "events": 3, "actors": 2,
     }
-    assert env["r2"].copies == [("customer", "videos/u1/m1.mp4", f"cuts-user-corner/{NAME}.mp4")]
-    assert env["r2"].objects[f"cuts-user-corner/{NAME}.mp4"] == {"match-id": "m1"}
+    assert env["r2"].copies == [("customer", "videos/u1/m1.mp4", f"cuts-corner/{NAME}.mp4")]
+    assert env["r2"].objects[f"cuts-corner/{NAME}.mp4"] == {"match-id": "m1"}
 
     rally_file = env["dirs"]["rally_pre"] / f"{NAME}_annotations.jsonl"
     meta, *rows = [json.loads(line) for line in rally_file.read_text().splitlines()]
@@ -272,10 +272,10 @@ def test_angle_change_moves_only_the_video(env):
     before = [p.read_bytes() for p in labels]
     env["r2"].copies.clear()
     out = training.add_to_training("u1", "m1", "high")
-    assert out["status"] == "moved" and out["kind"] == "user-high" and out["video"] == f"{NAME}.mp4"
-    assert env["r2"].copies == [("pipeline", f"cuts-user-corner/{NAME}.mp4", f"cuts-user-high/{NAME}.mp4")]
-    assert env["r2"].objects[f"cuts-user-high/{NAME}.mp4"] == {"match-id": "m1"}
-    assert env["r2"].deleted == [f"cuts-user-corner/{NAME}.mp4"]
+    assert out["status"] == "moved" and out["kind"] == "high" and out["video"] == f"{NAME}.mp4"
+    assert env["r2"].copies == [("pipeline", f"cuts-corner/{NAME}.mp4", f"cuts-high/{NAME}.mp4")]
+    assert env["r2"].objects[f"cuts-high/{NAME}.mp4"] == {"match-id": "m1"}
+    assert env["r2"].deleted == [f"cuts-corner/{NAME}.mp4"]
     assert [p.read_bytes() for p in labels] == before
 
 
@@ -333,14 +333,14 @@ def test_http_training_endpoint(monkeypatch):
         calls.append((user, match, angle))
         if match == "bad":
             raise ValueError("This match has no analysis result yet")
-        return {"video": f"{match}.mp4", "kind": "user-high", "status": "added", "rallies": 3, "events": 40, "actors": 30}
+        return {"video": f"{match}.mp4", "kind": "high", "status": "added", "rallies": 3, "events": 40, "actors": 30}
 
     monkeypatch.setattr(app_review.training, "add_to_training", fake_add)
     app = FastAPI()
     app.include_router(app_review.router, prefix="/api/app-review")
     with TestClient(app) as client:
         ok = client.post("/api/app-review/users/u1/matches/m1/training", json={"angle": "high"})
-        assert ok.status_code == 200 and ok.json()["kind"] == "user-high"
+        assert ok.status_code == 200 and ok.json()["kind"] == "high"
         assert client.post("/api/app-review/users/u1/matches/m2/training", json={"angle": None}).status_code == 200
         bad = client.post("/api/app-review/users/u1/matches/bad/training", json={"angle": None})
         assert bad.status_code == 409 and "no analysis result" in bad.json()["detail"]
@@ -357,7 +357,7 @@ def test_failure_after_copy_is_finished_by_the_next_send(env, monkeypatch):
     monkeypatch.setattr(training, "probe_video_metadata", offline)
     with pytest.raises(OSError):
         training.add_to_training("u1", "m1", None)
-    assert f"cuts-user-corner/{NAME}.mp4" in env["r2"].objects
+    assert f"cuts-corner/{NAME}.mp4" in env["r2"].objects
     assert not (env["dirs"]["action_pre"] / f"{NAME}_actions.jsonl").exists()
 
     monkeypatch.setattr(training, "probe_video_metadata", lambda url: {"fps": 30.0, "num_frames": 3000})
@@ -375,13 +375,13 @@ def test_refuses_a_result_analysed_from_another_video(env):
 
 
 def test_sent_lists_matches_already_in_training(env):
-    env["r2"].objects.update({"cuts-user-high/x.mp4": {"match-id": "m2"}, "cuts-sideline/m9.mp4": {}})
-    x = {"kind": "user-high", "video": "x.mp4"}
+    env["r2"].objects.update({"cuts-high/x.mp4": {"match-id": "m2"}, "cuts-sideline/m9.mp4": {}})
+    x = {"kind": "high", "video": "x.mp4"}
     assert training.sent() == {"m2": x}
     training.add_to_training("u1", "m1", None)
-    assert training.sent() == {"m1": {"kind": "user-corner", "video": f"{NAME}.mp4"}, "m2": x}
+    assert training.sent() == {"m1": {"kind": "corner", "video": f"{NAME}.mp4"}, "m2": x}
     training.add_to_training("u1", "m1", "baseline")
-    assert training.sent()["m1"]["kind"] == "user-baseline"
+    assert training.sent()["m1"]["kind"] == "baseline"
 
 
 def test_http_sent_endpoint(monkeypatch):
@@ -391,7 +391,7 @@ def test_http_sent_endpoint(monkeypatch):
     from yp_video.web.routers import app_review
 
     monkeypatch.setattr(app_review.training, "sent", lambda: {
-        m: {"kind": "user-corner", "video": f"{m}.mp4"} for m in ("done", "queued", "missing")
+        m: {"kind": "corner", "video": f"{m}.mp4"} for m in ("done", "queued", "missing")
     })
     monkeypatch.setattr(app_review, "dense_path", lambda stem: SimpleNamespace(exists=lambda: stem == "done"))
     monkeypatch.setattr(app_review.person_dense_jobs, "queued", lambda: {"queued.mp4"})
@@ -400,4 +400,4 @@ def test_http_sent_endpoint(monkeypatch):
     with TestClient(app) as client:
         listed = client.get("/api/app-review/training").json()
     assert {m: v["dense"] for m, v in listed.items()} == {"done": "done", "queued": "queued", "missing": "missing"}
-    assert listed["done"] == {"kind": "user-corner", "video": "done.mp4", "dense": "done"}
+    assert listed["done"] == {"kind": "corner", "video": "done.mp4", "dense": "done"}

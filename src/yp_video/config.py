@@ -7,7 +7,7 @@ Path(__file__).parent.parent chains throughout the codebase (DIP).
 import os
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -70,16 +70,16 @@ APP_LOG_PATH = LOGS_DIR / "yp-app.log"
 # ── User data directories (~/videos) ─────────────────────────────
 VIDEOS_DIR = _env_path("YP_VIDEOS_DIR", PROJECT_ROOT.parent / "videos")
 RAW_VIDEOS_DIR = VIDEOS_DIR / "raw-videos"
-# Cuts split by capture style — picked in the UI when exporting from Cut page.
-# "broadcast" = TV-style with replays / overlays / cuts (e.g. VNL, U19, TPVL)
-# "sideline"  = amateur side-court / tripod recording (e.g. 臨打 practice)
-CUTS_BROADCAST_DIR = VIDEOS_DIR / "cuts-broadcast"
-CUTS_SIDELINE_DIR = VIDEOS_DIR / "cuts-sideline"
-# Users' App matches sent to training (web/app_review/training.py), one kind
-# per camera angle the App's upload asks for — the same four values as D1
-# matches.angle and the iOS CameraAngle.
-USER_ANGLES = ("baseline", "corner", "high", "center")
-USER_CUT_KINDS = {angle: f"user-{angle}" for angle in USER_ANGLES}
+# One cut kind per way the camera saw the match, each its own cuts-<kind>/
+# dir and R2 category. "broadcast" = TV footage with replays / overlays (VNL,
+# U19, TPVL); "sideline" = amateur side-court tripod recordings of mixed angle
+# (臨打 practice). The rest are fixed cameras at one angle — the four the App's
+# upload asks for (D1 matches.angle, the iOS CameraAngle): "baseline" behind
+# the end line, "corner", "high", "center" side-on at the net. A user's App
+# match sent to training lands in its angle's kind; what marks it a user's is
+# its R2 object's ``match-id`` metadata (web/app_review/training.py).
+CAMERA_ANGLES = ("baseline", "corner", "high", "center")
+CUT_KIND_NAMES = ("broadcast", "sideline", *CAMERA_ANGLES)
 # Layout rule: everything belonging to a model family — human annotations
 # and machine-generated data alike — lives under that family's dir (action/,
 # rally/, rally-spot/, reid/). Only sources (cuts) and the hand-edited
@@ -176,11 +176,9 @@ class R2Category(NamedTuple):
 
 R2_CATEGORIES: dict[str, R2Category] = {
     "videos": R2Category(RAW_VIDEOS_DIR, "*.mp4", "Raw Videos", local_only=True),
-    "cuts-broadcast": R2Category(CUTS_BROADCAST_DIR, "*.mp4", "Cuts (Broadcast)"),
-    "cuts-sideline": R2Category(CUTS_SIDELINE_DIR, "*.mp4", "Cuts (Sideline)"),
     **{
-        f"cuts-{kind}": R2Category(VIDEOS_DIR / f"cuts-{kind}", "*.mp4", f"Cuts (User · {angle.title()})")
-        for angle, kind in USER_CUT_KINDS.items()
+        f"cuts-{kind}": R2Category(VIDEOS_DIR / f"cuts-{kind}", "*.mp4", f"Cuts ({kind.title()})")
+        for kind in CUT_KIND_NAMES
     },
     "rally-spot/annotations": R2Category(RALLY_ANNOTATIONS_DIR, "*.jsonl", "Rally Annotations"),
     "rally-spot/pre-annotations": R2Category(RALLY_SPOT_PRE_ANNOTATIONS_DIR, "*.jsonl", "Rally Predictions (SPOT)"),
@@ -199,15 +197,13 @@ R2_CATEGORIES: dict[str, R2Category] = {
 }
 
 # Registry: kind → (local cuts dir, R2 category name). Single source of truth
-# so adding a new cut kind (e.g. indoor/outdoor) is a one-line change here.
+# so adding a new cut kind is a one-word change to CUT_KIND_NAMES.
 class CutKind(NamedTuple):
     local_dir: Path
     r2_category: str
 
 CUT_KINDS: dict[str, CutKind] = {
-    "broadcast": CutKind(CUTS_BROADCAST_DIR, "cuts-broadcast"),
-    "sideline":  CutKind(CUTS_SIDELINE_DIR, "cuts-sideline"),
-    **{kind: CutKind(VIDEOS_DIR / f"cuts-{kind}", f"cuts-{kind}") for kind in USER_CUT_KINDS.values()},
+    kind: CutKind(VIDEOS_DIR / f"cuts-{kind}", f"cuts-{kind}") for kind in CUT_KIND_NAMES
 }
 CUTS_DIRS = tuple(k.local_dir for k in CUT_KINDS.values())
 DEFAULT_CUT_KIND = "broadcast"
@@ -238,9 +234,8 @@ def find_cut(name: str) -> Path | None:
     return None
 
 
-CutKind = Literal[
-    "broadcast", "sideline", "user-baseline", "user-corner", "user-high", "user-center"
-]
+CutKind = Literal["broadcast", "sideline", "baseline", "corner", "high", "center"]
+assert get_args(CutKind) == CUT_KIND_NAMES
 
 
 def cut_kind_of(path: Path) -> CutKind:
