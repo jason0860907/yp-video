@@ -155,9 +155,9 @@ def run_spot_stages(
         rally=rally,
         spot=spot,
         rally_pad_s=RALLY_PAD_S,
-        # The grammar corrects App analyses only; pre-annotations stay raw
-        # model output for human review.
-        grammar=False,
+        # Pre-annotations get the same volleyball grammar as App analyses, so a
+        # reviewer starts from what the App would show.
+        grammar=True,
         rallies=None if "rally" in tasks else load_rallies(video.stem),
         on_progress=lambda fraction: on_progress(fraction, "inference"),
     )

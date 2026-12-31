@@ -295,8 +295,8 @@ class SpotStageTests(unittest.TestCase):
         kwargs, _saved, out = self._run(("rally", "action"))
         self.assertEqual(kwargs["tasks"], ("rally", "action"))
         self.assertIsNone(kwargs["rallies"])
-        # Pre-annotations stay raw model output: no grammar (D6).
-        self.assertIs(kwargs["grammar"], False)
+        # Pre-annotations get the App's volleyball grammar.
+        self.assertIs(kwargs["grammar"], True)
         self.assertEqual(out["rallies"], 1)
 
     def test_the_rally_pre_annotation_names_its_cut_by_filename(self):
