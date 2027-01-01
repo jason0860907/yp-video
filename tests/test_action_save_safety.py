@@ -98,6 +98,29 @@ class PreAnnotationScoreTests(unittest.TestCase):
                 set(events[0]), {"id", "frame", "label", "xy", "visible", "score"}
             )
 
+    def test_pre_annotation_keeps_a_grammar_fill_without_a_score(self) -> None:
+        """A serve the volleyball grammar filled carries rule / rule_score and
+        no score (spot_pass); it is saved as the five facts, beside scored
+        events."""
+        with scratch_stores() as (_, pre_dir):
+            data = action_annotations.save_spot_pre_annotation(
+                video=Path("match.mp4"),
+                meta={"fps": 30.0, "num_frames": 100},
+                predictions=[{"video": "match", "events": [
+                    {"frame": 5, "label": "serve", "rule": "serve_fill", "rule_score": 0.09,
+                     "xy": [0.4, 0.6], "visible": True},
+                    {"frame": 30, "label": "receive", "score": 0.8, "xy": [0.5, 0.5], "visible": True},
+                ]}],
+                checkpoint=Path("ckpt.pt"),
+            )
+            lines = (pre_dir / "match_actions.jsonl").read_text().splitlines()
+            events = [json.loads(line) for line in lines[1:]]
+
+            self.assertEqual(data["num_events"], 2)
+            self.assertEqual(set(events[0]), {"id", "frame", "label", "xy", "visible"})
+            self.assertEqual(events[0]["label"], "serve")
+            self.assertEqual(events[1]["score"], 0.8)
+
     def test_editor_load_serves_the_declared_shape(self) -> None:
         """The GET's response model keeps what the editor reads — the score,
         the file's provenance, the derived fields — for both a stored file and

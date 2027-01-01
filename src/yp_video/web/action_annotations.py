@@ -242,26 +242,24 @@ def normalize_events(video_stem: str, events: list[dict], *, fps: float, num_fra
 #: rallies are re-edited, which is exactly how the Association board once
 #: ended up navigating by outdated spans.
 PERSISTED_EVENT_FIELDS = ("id", "frame", "label", "xy", "visible")
-#: A machine pre-annotation also keeps the model's confidence, so later
-#: selection, review triage and pseudo-label training can use it.
-PREDICTED_EVENT_FIELDS = (*PERSISTED_EVENT_FIELDS, "score")
 #: Per-touch attributes (the actor's court side, whether they jumped), kept
 #: only when set: an absent one is unknown, and training fills it from the
 #: rules (action/attributes.py) instead.
 ATTRIBUTE_EVENT_FIELDS = ("side", "jump")
+#: A machine pre-annotation also keeps the model's confidence, so later
+#: selection, review triage and pseudo-label training can use it. An event
+#: the volleyball grammar filled never passed the head's cut and has none.
+PREDICTED_OPTIONAL_FIELDS = (*ATTRIBUTE_EVENT_FIELDS, "score")
 
 
 def persistable_events(
-    events: list[dict], fields: tuple[str, ...] = PERSISTED_EVENT_FIELDS
+    events: list[dict], optional: tuple[str, ...] = ATTRIBUTE_EVENT_FIELDS
 ) -> list[dict]:
+    """Each event's persisted fields, plus those of ``optional`` it has set."""
     return [
         {
-            **{key: event[key] for key in fields},
-            **{
-                key: event[key]
-                for key in ATTRIBUTE_EVENT_FIELDS
-                if event.get(key) is not None
-            },
+            **{key: event[key] for key in PERSISTED_EVENT_FIELDS},
+            **{key: event[key] for key in optional if event.get(key) is not None},
         }
         for event in events
     ]
@@ -305,7 +303,7 @@ def save_spot_pre_annotation(
         fps=float(data.get("fps") or meta["fps"]),
         num_frames=int(data.get("num_frames") or meta["num_frames"]),
         rallies=[],
-    ), PREDICTED_EVENT_FIELDS)
+    ), PREDICTED_OPTIONAL_FIELDS)
     data["num_events"] = len(data["events"])
     ann_path = pre_annotation_path(video.name)
     ann_path.parent.mkdir(parents=True, exist_ok=True)
