@@ -40,6 +40,7 @@ from yp_video.contracts.action import (
     spotting_task,
     spotting_tasks,
 )
+from yp_video.core import gpu_run
 from yp_video.web.job_helpers import (
     fail_job_from_exc,
     stream_subprocess,
@@ -482,7 +483,7 @@ async def start_training_job(req: FusionTrainRequest) -> dict:
                 }
                 rc, last_line = await stream_subprocess(
                     job.id,
-                    cmd,
+                    gpu_run.wrapped(cmd),
                     cwd=SPOT_DIR,
                     env=env,
                     parsers=parsers,

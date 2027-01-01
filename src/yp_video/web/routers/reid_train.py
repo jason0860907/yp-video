@@ -33,6 +33,7 @@ from yp_video.contracts.reid import (
     REID_CONTRACT_VERSION_ENV,
     REID_PROGRESS_PREFIX,
 )
+from yp_video.core import gpu_run
 from yp_video.core.cache import StatCache
 from yp_video.extraction import store as extraction_store
 from yp_video.extraction.links import track_keys
@@ -396,7 +397,7 @@ async def train(req: ReidTrainRequest) -> dict:
             async with job_manager.gpu_lock:
                 rc, last_line = await stream_subprocess(
                     job.id,
-                    cmd,
+                    gpu_run.wrapped(cmd),
                     cwd=REID_PKG_DIR,
                     env={**os.environ, "PYTHONUNBUFFERED": "1",
                          REID_CONTRACT_VERSION_ENV: REID_CONTRACT_VERSION},
