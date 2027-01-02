@@ -96,8 +96,11 @@ class Lock:
 
     def write(self, text: str) -> None:
         """Say who holds it; only meaningful to readers while it is held."""
-        os.ftruncate(self._fd, 0)
+        self.clear()
         os.pwrite(self._fd, text.encode(), 0)
+
+    def clear(self) -> None:
+        os.ftruncate(self._fd, 0)
 
     def drop(self) -> None:
         fcntl.flock(self._fd, fcntl.LOCK_UN)

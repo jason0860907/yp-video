@@ -9,14 +9,19 @@ moves to host memory, and back when it is its turn again (``cuda_pause``).
 
 - Output, exit code and cancelling are the command's own.
 - However this process ends, every process of its command ends with it, so
-  nothing is left suspended with nobody to resume it.
+  nothing is left suspended with nobody to resume it. (Killed together with
+  its ``--clean-up-after`` process, only the command itself is sure to end.)
 - An urgent run that cannot be paused or parked ends instead of a user
   waiting for it. Use it only for what can be run again.
+- A batch that cannot be runs on, with a warning, and the others wait for it.
+  Only one that was paused already, and then starts a process that cannot be,
+  ends.
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import shlex
@@ -43,12 +48,23 @@ RETRY_SECONDS = 10.0
 #: This many unreadable looks at the GPU in a row (a minute), and a paused run
 #: comes back without knowing; the driver refuses if there is no room.
 MAX_BLIND_LOOKS = 30
+#: After a pause failed and the run went on.
+PAUSE_AGAIN_SECONDS = 5 * 60
+#: Between two warnings that a batch keeps others waiting.
+_WARN_SECONDS = 10 * 60
 _REMIND_SECONDS = 30 * 60
 _SLOW_SECONDS = 60
 
 #: In the environment of every process of a run, whatever session or parent it
 #: ends up with.
 _RUN_ID = "YP_GPU_RUN_ID"
+
+_LIBC = ctypes.CDLL(None)
+_PR_SET_PDEATHSIG = 1
+
+
+def _die_with_parent() -> None:
+    _LIBC.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
 
 
 def _smi(*query: str) -> str:
@@ -114,6 +130,7 @@ class Run:
         self.child: subprocess.Popen | None = None
         self.suspended: dict[int, float] = {}
         self.pausable = True
+        self.pause_again_at = self.warn_at = 0.0
         self.noted = ""
         self.cancelled: int | None = None
         self.cancelled_at = 0.0
@@ -124,18 +141,18 @@ class Run:
         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             if signal.getsignal(signum) != signal.SIG_IGN:  # nohup
                 signal.signal(signum, self._cancel)
-        # Outlives this process whatever kills it: its stdin closes then. It
-        # shares the locks, so the next run starts only after it cleaned up.
-        watch = subprocess.Popen([sys.executable, "-m", "yp_video.core.gpu_run", "--clean-up-after", self.id],
-                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, start_new_session=True,
-                                 pass_fds=(self.slot.fileno(), self.running.fileno()))
+        # Ctrl-Z would stop this process alone: its command would keep the GPU
+        # and never step aside. A handler, unlike SIG_IGN, is not inherited.
+        signal.signal(signal.SIGTSTP, lambda *_: None)
+        self._start_watch()
         try:
             self._take_slot()
             self._take_turn()
             # A group of its own: Ctrl-C reaches it once, through _cancel. A
             # terminal would stop such a group for reading it, still on the GPU.
             self.child = subprocess.Popen(self.command, env={**os.environ, _RUN_ID: self.id}, process_group=0,
-                                          stdin=subprocess.DEVNULL if os.isatty(0) else None)
+                                          stdin=subprocess.DEVNULL if os.isatty(0) else None,
+                                          preexec_fn=_die_with_parent)
             if self.cancelled is not None:  # before there was anyone to tell
                 self._cancel(self.cancelled, None)
             while True:
@@ -147,8 +164,15 @@ class Run:
             _kill_run(self.id)  # before the locks go: nothing of it may still use the GPU
             self.running.drop()
             self.slot.drop()
-            watch.stdin.close()
-            watch.wait()
+            self.watch.stdin.close()
+            self.watch.wait()
+
+    def _start_watch(self) -> None:
+        # Outlives this process whatever kills it: its stdin closes then. It
+        # shares the locks, so the next run starts only after it cleaned up.
+        self.watch = subprocess.Popen([sys.executable, "-m", "yp_video.core.gpu_run", "--clean-up-after", self.id],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, start_new_session=True,
+                                      pass_fds=(self.slot.fileno(), self.running.fileno()))
 
     def _cancel(self, signum: int, _frame) -> None:
         if self.cancelled is None:
@@ -164,6 +188,9 @@ class Run:
     def _tick(self) -> None:
         """Wait one poll; ends the run when its command did, or when it is
         cancelled and has no working command to react to that."""
+        if self.watch.poll() is not None:
+            self.watch.stdin.close()
+            self._start_watch()
         if self.child is None:
             if self.cancelled is None:
                 time.sleep(POLL_SECONDS)
@@ -188,6 +215,11 @@ class Run:
         if text != self.noted:
             self.noted = text
             _say(text)
+
+    def _warn(self, text: str) -> None:
+        if time.monotonic() >= self.warn_at:
+            self.warn_at = time.monotonic() + _WARN_SECONDS
+            _say(f"WARNING: {text}")
 
     # ── Whose turn ────────────────────────────────────────────────────
 
@@ -217,6 +249,7 @@ class Run:
                 reason = self._others_first()
                 if reason is None:
                     if self.running.try_take():
+                        self.running.clear()  # who had it last says nothing about this run
                         # Looked again with the lock in hand: whoever came
                         # meanwhile goes first.
                         reason = self._others_first()
@@ -230,6 +263,7 @@ class Run:
                     else:
                         reason = "the running one to pause or end"
             except OSError as exc:  # never start blind
+                self.running.drop()
                 reason = f"the locks to be readable: {exc}"
             self._note(f"waiting for {reason}")
             if self.urgent:
@@ -251,7 +285,8 @@ class Run:
 
     def _sign(self) -> None:
         try:
-            self.running.write(json.dumps({"run": self.id, "command": shlex.join(self.command), "pausable": self.pausable}))
+            self.running.write(json.dumps({"run": self.id, "command": shlex.join(self.command), "pausable": self.pausable,
+                                           "urgent": self.urgent}))
         except OSError as exc:
             _say(f"cannot say who is running: {exc}")
 
@@ -262,6 +297,8 @@ class Run:
                 return
             holder = json.loads(gpu_turn.RUNNING_PATH.read_text())
         except (OSError, ValueError):  # ValueError: taken this moment, not signed yet
+            return
+        if holder["urgent"]:  # waited for, not paused
             return
         name = holder["command"][:120]
         if not holder["pausable"]:
@@ -290,7 +327,7 @@ class Run:
                     remind_at += _REMIND_SECONDS
                     if gpu_turn.held(gpu_turn.BATCH_PATH):
                         _say("still running; a batch is waiting for this urgent run")
-                if self.pausable and self._others_first() and self._can_park():
+                if time.monotonic() >= self.pause_again_at and (who := self._others_first()) and self._can_park(who):
                     return
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 # Losing hours of training over one bad look is worse than a late pause.
@@ -299,14 +336,15 @@ class Run:
     def _own_apps(self) -> dict[int, float]:
         return {pid: gib for pid, gib in gpu_apps().items() if pid not in self.suspended and _belongs(pid, self.id)}
 
-    def _can_park(self) -> bool:
-        used = sum(self._own_apps().values())
-        if host_free_gib() >= used + HOST_MARGIN_GIB:
+    def _can_park(self, who: str) -> bool:
+        used, free = sum(self._own_apps().values()), host_free_gib()
+        if free >= used + HOST_MARGIN_GIB:
             return True
         if self.urgent:
             _say(f"ending: others come first and there is no host memory for its {used:.1f} GiB")
             raise _Ended(1)
-        self._note("cannot step aside: no host memory for its GPU memory; running on")
+        self._warn(f"{who} is waiting, but this run cannot step aside: that takes {used + HOST_MARGIN_GIB:.1f} GiB "
+                   f"of host memory and {free:.1f} GiB is free. Free some, or end this run.")
         return False
 
     def _step_aside(self) -> None:
@@ -335,7 +373,7 @@ class Run:
     def _pause(self, find: Callable[[], dict[int, float]]) -> bool:
         """Suspend the processes that ``find`` returns until there is none
         left, then let the next one work.
-        False if one cannot be: the run goes on and is never paused again."""
+        False if one cannot be: the run goes on, and tries again later."""
         started = time.monotonic()
         slow_at = started + _SLOW_SECONDS
         _say("pausing for others")
@@ -351,8 +389,8 @@ class Run:
                 if not exc.usable or self.urgent:
                     _say(f"ending: pausing failed: {exc}")
                     raise _Ended(1) from None
-                _say(f"cannot be paused, running on: {exc}")
-                self.pausable = False
+                _say(f"WARNING: cannot be paused, running on while others wait: {exc}")
+                self.pausable, self.pause_again_at = False, time.monotonic() + PAUSE_AGAIN_SECONDS
                 self._sign()
                 while self._go_on() is not None:
                     self._tick()
@@ -361,6 +399,7 @@ class Run:
                 slow_at += _SLOW_SECONDS
                 _say(f"still pausing after {time.monotonic() - started:.0f} s")
             self._tick()
+        self.pausable = True
         self.running.drop()
         _say(f"paused, {sum(self.suspended.values()):.1f} GiB freed in {time.monotonic() - started:.1f} s")
         return True

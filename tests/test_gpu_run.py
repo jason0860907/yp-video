@@ -563,3 +563,126 @@ def test_unpaused_time_only_ever_belongs_to_one_run(gpu):
     # A run's turns never interleave with another's tick by tick.
     switches = sum(x[1] != y[1] for x, y in zip(stamps, stamps[1:]))
     assert switches <= 12
+
+
+def test_locks_unreadable_right_after_the_turn_was_taken_give_it_back(gpu, monkeypatch):
+    """Else the run waits for the urgent one, and that one for the lock."""
+    run, looks, free = gpu_run.Run(["true"], urgent=False), [], []
+
+    def others_first():
+        looks.append(1)
+        if len(looks) == 2:
+            raise OSError(23, "Too many open files in system")
+        return None
+
+    monkeypatch.setattr(run, "_others_first", others_first)
+    monkeypatch.setattr(run, "_tick", lambda: free.append(not gpu_turn.held(gpu_turn.RUNNING_PATH)))
+    run._take_turn()
+    assert free == [True]
+    run.running.drop()
+
+
+def test_a_pause_that_failed_is_tried_again(gpu):
+    gpu.env["PAUSE_AGAIN"] = "0.5"
+    p = gpu.run("batch", 3.0)
+    gpu.until_working("batch")
+    gpu.set("broken", "usable")
+    online = gpu_turn.OnlineTurn()
+    online.claim()
+    time.sleep(0.3)
+    assert gpu.working("batch")
+    (gpu.root / "broken").unlink()
+    gpu.until_paused("batch")
+    online.release()
+    assert p.wait(15) == 0 and len(gpu.ticks("batch")) == 150
+
+
+def test_an_urgent_run_can_pause_a_batch_again_after_a_pause_that_failed_once(gpu):
+    gpu.env["PAUSE_AGAIN"] = "0.3"
+    batch = gpu.run("batch", 4.0)
+    gpu.until_working("batch")
+    gpu.set("broken", "usable")
+    online = gpu_turn.OnlineTurn()
+    online.claim()
+    time.sleep(0.3)
+    (gpu.root / "broken").unlink()
+    gpu.until_paused("batch")
+    online.release()
+    gpu.until(lambda: gpu.working("batch"))
+    assert gpu.run("urgent", 0.2, urgent=True).wait(15) == 0
+    assert batch.wait(15) == 0
+
+
+def test_a_batch_that_keeps_others_waiting_warns(gpu):
+    p = gpu.run("batch", 1.0)
+    gpu.until_working("batch")
+    gpu.set("host", 5.0)
+    online = gpu_turn.OnlineTurn()
+    online.claim()
+    out, _ = p.communicate(timeout=15)
+    online.release()
+    warning, = [line for line in out.splitlines() if "WARNING" in line]
+    assert "online work is waiting" in warning and "10.0 GiB" in warning and "5.0 GiB" in warning
+
+
+def test_what_the_last_holder_signed_says_nothing_about_the_next(gpu, monkeypatch):
+    gpu_turn.RUNNING_PATH.write_text('{"run": "old", "command": "old", "pausable": false, "urgent": false}')
+    batch = gpu_run.Run(["true"], urgent=False)
+    monkeypatch.setattr(batch, "_sign", lambda: None)  # not that far yet
+    batch._take_turn()
+    gpu_run.Run(["true"], urgent=True)._check_holder(announce=False)
+    batch.running.drop()
+
+
+def test_a_second_urgent_run_waits_even_without_host_memory(gpu):
+    """The first is not paused for it, so nothing has to be parked."""
+    a = gpu.run("a", 1.5, urgent=True)
+    gpu.until_working("a")
+    gpu.set("host", 5.0)
+    b = gpu.run("b", 0.2, urgent=True)
+    assert (a.wait(15), b.wait(15)) == (0, 0)
+    assert gpu.ticks("a")[-1] < gpu.ticks("b")[0]
+
+
+def _watcher(p) -> int:
+    children = Path(f"/proc/{p.pid}/task/{p.pid}/children").read_text().split()
+    return next((int(c) for c in children if b"--clean-up-after" in Path(f"/proc/{c}/cmdline").read_bytes()), 0)
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_killing_the_wrapper_and_its_watcher_at_once_ends_the_command(gpu, paused):
+    p = gpu.run("batch", 30.0)
+    gpu.until_working("batch")
+    pid, = gpu.job_pids()
+    online = gpu_turn.OnlineTurn()
+    if paused:
+        online.claim()
+        gpu.until_paused("batch")
+    for victim in (_watcher(p), p.pid):
+        os.kill(victim, signal.SIGKILL)
+    gpu.until(lambda: not _alive(pid), 5)
+    online.release()
+
+
+def test_a_watcher_that_died_is_replaced(gpu):
+    p = gpu.run("-", command=[sys.executable, "-c",
+                              f"import subprocess, sys; subprocess.run([sys.executable, '-c', {JOB!r}, 'deep', '60', '0'])"])
+    gpu.until_working("deep")
+    pid, = gpu.job_pids()
+    first = _watcher(p)
+    os.kill(first, signal.SIGKILL)
+    gpu.until(lambda: _watcher(p) not in (0, first), 5)
+    p.kill()
+    gpu.until(lambda: not _alive(pid), 5)
+
+
+def test_ctrl_z_does_not_stop_it_from_stepping_aside(gpu):
+    p = gpu.run("batch", 1.5)
+    gpu.until_working("batch")
+    p.send_signal(signal.SIGTSTP)
+    online = gpu_turn.OnlineTurn()
+    online.claim()
+    gpu.until_paused("batch")
+    p.send_signal(signal.SIGTSTP)
+    online.release()
+    assert p.wait(15) == 0 and len(gpu.ticks("batch")) == 75

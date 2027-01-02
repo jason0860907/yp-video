@@ -18,6 +18,7 @@ gpu_run.POLL_SECONDS = 0.05
 gpu_run.STOP_GRACE_SECONDS = 0.5
 gpu_run.RETRY_SECONDS = 0.2
 gpu_run.MAX_BLIND_LOOKS = 10
+gpu_run.PAUSE_AGAIN_SECONDS = float(os.environ.get("PAUSE_AGAIN", "300"))
 
 
 def number(name: str, default: float) -> float:
