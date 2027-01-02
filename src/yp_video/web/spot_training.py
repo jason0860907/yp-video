@@ -13,7 +13,8 @@ import asyncio
 import logging
 import os
 import re
-import subprocess
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -155,8 +156,9 @@ def _audio_precompute_command(
 ) -> list[str]:
     """``yp_spot.audio.precompute`` over run-local labels. Features are keyed
     by video and reused across runs (already-cached videos are skipped); a
-    video with no local cut is skipped too (see _precompute_remote_audio)."""
-    return [
+    video with no local cut is skipped too (see _precompute_audio). Its model
+    runs on the GPU, so it steps aside like the training."""
+    return gpu_run.wrapped([
         str(SPOT_PYTHON),
         "-m",
         SPOT_AUDIO_PRECOMPUTE_MODULE,
@@ -168,7 +170,7 @@ def _audio_precompute_command(
         str(audio_dir),
         "--backend",
         backend,
-    ]
+    ])
 
 
 def build_command(
@@ -265,23 +267,43 @@ def build_command(
     return cmd
 
 
-def _precompute_remote_audio(backend: str, label_files: list[Path], audio_dir: Path) -> int:
-    """Audio features for the videos whose cut lives only in R2: each one is
-    fetched into the layout, precomputed and removed again, one at a time so
-    the disk never holds more than one extra cut. Returns how many ran."""
+@asynccontextmanager
+async def _fetched(cut: Path) -> AsyncIterator[None]:
+    """``materialized_cut`` off the event loop. A cancel waits for a download
+    in progress, so the cut never stays behind."""
+    materialized = materialized_cut(cut)
+    fetch = asyncio.ensure_future(asyncio.to_thread(materialized.__enter__))
+    try:
+        await asyncio.shield(fetch)
+        yield
+    finally:
+        await asyncio.wait([fetch])
+        if fetch.exception() is None:
+            await asyncio.to_thread(materialized.__exit__, None, None, None)
+
+
+async def _precompute_audio(job_id: str, backend: str, label_files: list[Path], audio_dir: Path) -> int:
+    """Audio features for every labelled video. One whose cut lives only in R2
+    is fetched into the layout, precomputed and removed again, one at a time so
+    the disk never holds more than one extra cut. Returns how many of those ran."""
+    async def precompute(files: list[Path]) -> None:
+        rc, last_line = await stream_subprocess(
+            job_id, _audio_precompute_command(backend, label_files=files, audio_dir=audio_dir), cwd=SPOT_DIR,
+        )
+        if rc != 0:
+            raise RuntimeError(subprocess_failure("Audio precompute", rc, last_line))
+
+    await precompute(label_files)
     done = 0
     for label_file in label_files:
         video = label_stem(label_file.name)
         if (audio_dir / f"{video}.npy").exists():
             continue
-        cut = resolve_cut(f"{video}.mp4")
+        cut = await asyncio.to_thread(resolve_cut, f"{video}.mp4")
         if cut is None:
             raise RuntimeError(f"No cut for {video}: its audio features cannot be computed")
-        with materialized_cut(cut):
-            subprocess.run(
-                _audio_precompute_command(backend, label_files=[label_file], audio_dir=audio_dir),
-                cwd=SPOT_DIR, check=True, capture_output=True,
-            )
+        async with _fetched(cut):
+            await precompute([label_file])
         done += 1
     return done
 
@@ -416,16 +438,7 @@ async def start_training_job(req: FusionTrainRequest) -> dict:
                 await job_manager.update_job(
                     job.id, message=f"Precomputing {backend} audio features..."
                 )
-                rc, last_line = await stream_subprocess(
-                    job.id,
-                    _audio_precompute_command(backend, label_files=label_files, audio_dir=audio_dir),
-                    cwd=SPOT_DIR,
-                )
-                if rc != 0:
-                    raise RuntimeError(subprocess_failure("Audio precompute", rc, last_line))
-                fetched = await asyncio.to_thread(
-                    _precompute_remote_audio, backend, label_files, audio_dir
-                )
+                fetched = await _precompute_audio(job.id, backend, label_files, audio_dir)
                 if fetched:
                     print(f"{terminal_prefix(job)}Audio features of {fetched} R2-only cut(s) precomputed", flush=True)
 

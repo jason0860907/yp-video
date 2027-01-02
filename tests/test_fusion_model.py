@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -287,34 +289,100 @@ class BuildCommandTests(unittest.TestCase):
         )
         self.assertIn("--freeze_backbone", cmd)
 
-    def test_audio_of_an_r2_only_cut_is_precomputed_one_cut_at_a_time(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            labels, audio = Path(tmp) / "labels", Path(tmp) / "audio"
-            labels.mkdir()
-            audio.mkdir()
-            for stem in ("cached", "remote"):
-                (labels / f"{stem}_actions.jsonl").write_text("{}\n")
-            (audio / "cached.npy").write_bytes(b"")
-            calls, fetched = [], []
+    def _precompute_audio(self, root: Path, stream) -> int:
+        """Action labels of a cached and an R2-only cut; fetching creates the file."""
+        self.labels, self.cut = root / "labels", root / "remote.mp4"
+        self.labels.mkdir()
+        (root / "atst_logmel").mkdir()
+        for stem in ("cached", "remote"):
+            (self.labels / f"{stem}_actions.jsonl").write_text("{}\n")
+        (root / "atst_logmel" / "cached.npy").write_bytes(b"")
 
-            @contextmanager
-            def materialized(path):
-                fetched.append(path.name)
+        @contextmanager
+        def materialized(path):
+            path.touch()
+            try:
                 yield path
+            finally:
+                path.unlink()
 
-            with (
-                patch.object(spot_training, "resolve_cut", lambda name: Path("/cuts") / name),
-                patch.object(spot_training, "materialized_cut", materialized),
-                patch.object(spot_training.subprocess, "run", lambda cmd, **kw: calls.append(cmd)),
-            ):
-                done = spot_training._precompute_remote_audio(
-                    "atst_logmel", sorted(labels.glob("*_actions.jsonl")), audio)
+        with (
+            patch.object(spot_training, "resolve_cut", lambda name: root / name),
+            patch.object(spot_training, "materialized_cut", materialized),
+            patch.object(spot_training, "stream_subprocess", stream),
+        ):
+            return asyncio.run(spot_training._precompute_audio(
+                "job", "atst_logmel", sorted(self.labels.glob("*_actions.jsonl")), root / "atst_logmel"))
 
-        self.assertEqual(done, 1)
-        self.assertEqual(fetched, ["remote.mp4"])
-        self.assertEqual(len(calls), 1)
-        self.assertIn(str(labels / "remote_actions.jsonl"), calls[0])
-        self.assertNotIn(str(labels / "cached_actions.jsonl"), calls[0])
+    def test_audio_of_an_r2_only_cut_is_precomputed_one_cut_at_a_time(self) -> None:
+        calls = []
+
+        async def stream(_job, cmd, **_kw):
+            calls.append((cmd, self.cut.exists()))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._precompute_audio(Path(tmp), stream), 1)
+            self.assertFalse(self.cut.exists())
+        (local, before), (remote, during) = calls
+        self.assertEqual((before, during), (False, True))
+        self.assertIn(str(self.labels / "cached_actions.jsonl"), local)
+        self.assertIn(str(self.labels / "remote_actions.jsonl"), remote)
+        self.assertNotIn(str(self.labels / "cached_actions.jsonl"), remote)
+        # It loads a model on the GPU: both step aside for users.
+        for cmd in (local, remote):
+            self.assertEqual(cmd[:4], spot_training.gpu_run.wrapped([])[:4])
+
+    def test_cancelling_the_audio_of_an_r2_only_cut_removes_the_cut(self) -> None:
+        calls = []
+
+        async def stream(_job, cmd, **_kw):
+            calls.append(cmd)
+            if len(calls) == 2:
+                raise asyncio.CancelledError
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(asyncio.CancelledError):
+                self._precompute_audio(Path(tmp), stream)
+            self.assertFalse(self.cut.exists())
+
+    def test_cancelling_while_a_cut_is_fetched_removes_it_too(self) -> None:
+        fetching, release, here = threading.Event(), threading.Event(), []
+
+        @contextmanager
+        def materialized(path):
+            fetching.set()
+            release.wait(5)
+            here.append(path)
+            try:
+                yield path
+            finally:
+                here.remove(path)
+
+        async def main() -> None:
+            async def body():
+                async with spot_training._fetched(Path("x.mp4")):
+                    self.fail("cancelled before it was there")
+
+            task = asyncio.create_task(body())
+            await asyncio.to_thread(fetching.wait, 5)
+            task.cancel()
+            await asyncio.sleep(0.05)
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(here, [])
+
+        with patch.object(spot_training, "materialized_cut", materialized):
+            asyncio.run(main())
+
+    def test_a_failed_audio_precompute_ends_the_training(self) -> None:
+        async def stream(_job, _cmd, **_kw):
+            return 1, "boom"
+
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError, "boom"):
+            self._precompute_audio(Path(tmp), stream)
 
     def test_rally_and_winner_take_their_own_clip_length(self) -> None:
         recipe = RECIPES["action_rally_winner_actor"]
